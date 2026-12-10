@@ -1,0 +1,220 @@
+import json
+import secrets
+from fastapi import HTTPException
+from .db import connection, digest, dump, enqueue, history, notify, now, uid
+
+
+def fail(status, code, message):
+    raise HTTPException(status_code=status, detail={'code': code, 'message': message})
+
+
+def row(db, table, id):
+    # Table names are internal constants, never user input.
+    result = db.execute(f'SELECT * FROM {table} WHERE id=?', (id,)).fetchone()
+    if not result:
+        fail(404, 'NOT_FOUND', '항목을 찾을 수 없습니다.')
+    return dict(result)
+
+
+def task_data(task):
+    return {**dict(task), 'extraction': json.loads(task['extraction']),
+            'priority_result': json.loads(task['priority_result']), 'needs_review': bool(task['needs_review'])}
+
+
+def draft_data(draft):
+    if not draft:
+        return None
+    d = dict(draft)
+    d['to'] = json.loads(d.pop('recipients'))
+    for key in ['cc', 'covered_task_ids', 'task_versions']:
+        d[key] = json.loads(d[key])
+    return d
+
+
+def workflow_data(db, wf):
+    w = dict(wf)
+    for key in ['items', 'questions', 'answers']:
+        w[key] = json.loads(w[key])
+    w['current_draft'] = draft_data(db.execute('SELECT * FROM drafts WHERE id=?', (w['draft_id'],)).fetchone())
+    w['delivery'] = None
+    delivery = db.execute('SELECT * FROM deliveries WHERE workflow_id=? ORDER BY created_at DESC LIMIT 1', (w['id'],)).fetchone()
+    if delivery:
+        w['delivery'] = dict(delivery)
+        w['delivery']['snapshot'] = json.loads(delivery['snapshot'])
+    w['subject'] = json.loads(row(db, 'mails', w['mail_id'])['payload'])['subject']
+    return w
+
+
+def ingest(mail):
+    payload = mail.model_dump(mode='json')
+    hash_value = digest(payload)
+    with connection(True) as db:
+        existing = db.execute('SELECT * FROM mails WHERE source=? AND external_mail_id=?',
+                              (payload['source'], payload['external_mail_id'])).fetchone()
+        if existing:
+            if existing['payload_hash'] != hash_value:
+                fail(409, 'MAIL_ID_CONFLICT', '같은 외부 ID의 메일 내용이 다릅니다.')
+            job = db.execute("SELECT id FROM jobs WHERE kind='analyze' AND entity_id=? ORDER BY created_at LIMIT 1", (existing['id'],)).fetchone()
+            return {'mail_id': existing['id'], 'job_id': job['id'], 'duplicate': True}, 200
+        mid = uid()
+        db.execute('INSERT INTO mails(id,source,external_mail_id,payload,payload_hash,created_at) VALUES(?,?,?,?,?,?)',
+                   (mid, payload['source'], payload['external_mail_id'], dump(payload), hash_value, now()))
+        jid = enqueue(db, 'analyze', mid, {'reference_time': now()})
+        notify(db, 'mail.received', mid, f'mail:{mid}', subject=payload['subject'])
+        return {'mail_id': mid, 'job_id': jid, 'analysis_status': 'queued', 'duplicate': False}, 202
+
+
+def check_version(actual, expected):
+    if actual != expected:
+        fail(409, 'VERSION_CONFLICT', '다른 변경이 있습니다. 최신 내용을 다시 확인해 주세요.')
+
+
+def idem_get(db, scope, key, payload):
+    if not key or len(key) > 200:
+        fail(422, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key가 필요합니다.')
+    existing = db.execute('SELECT * FROM idempotency WHERE scope=? AND key=?', (scope, key)).fetchone()
+    if existing:
+        if not secrets.compare_digest(existing['payload_hash'], digest(payload)):
+            fail(409, 'IDEMPOTENCY_CONFLICT', '같은 키로 다른 요청을 보낼 수 없습니다.')
+        return json.loads(existing['response'])
+    return None
+
+
+def idem_put(db, scope, key, payload, response):
+    db.execute('INSERT INTO idempotency VALUES(?,?,?,?)', (scope, key, digest(payload), dump(response)))
+
+
+def create_workflow(db, mail_id):
+    wid = uid()
+    db.execute('INSERT INTO workflows(id,mail_id,status,created_at,updated_at) VALUES(?,?,?,?,?)',
+               (wid, mail_id, 'planning', now(), now()))
+    enqueue(db, 'plan', wid, {'input_version': 1})
+    return wid
+
+
+def task_locked(db, task_id):
+    workflows = db.execute("SELECT * FROM workflows WHERE status IN ('queued_send','sending','send_unknown')").fetchall()
+    return any(task_id in [item['task_id'] for item in json.loads(w['items'])] for w in workflows)
+
+
+def update_task(task_id, patch):
+    changes = patch.model_dump(mode='json', exclude_unset=True)
+    with connection(True) as db:
+        task = row(db, 'tasks', task_id)
+        check_version(task['version'], patch.expected_version)
+        if task_locked(db, task_id):
+            fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
+        reason = changes.pop('override_reason', None)
+        changes.pop('expected_version')
+        if not changes or any(v is None for k, v in changes.items() if k != 'due_at'):
+            fail(422, 'INVALID_CHANGE', '변경할 값을 입력해 주세요.')
+        if 'priority' in changes and not (reason and reason.strip()):
+            fail(422, 'REASON_REQUIRED', '우선순위 변경 사유가 필요합니다.')
+        before = task_data(task)
+        changes.update(version=task['version'] + 1, updated_at=now())
+        db.execute('UPDATE tasks SET ' + ','.join(f'{k}=?' for k in changes) + ' WHERE id=?', (*changes.values(), task_id))
+        after = task_data(row(db, 'tasks', task_id))
+        db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), task_id, dump(before), dump(after), reason, now()))
+        # Invalidate a pending generation/approval. Keep the old draft for history.
+        for wf in db.execute("SELECT * FROM workflows WHERE mail_id=? AND status NOT IN ('sent','cancelled','send_failed')", (task['mail_id'],)).fetchall():
+            version = wf['version'] + 1
+            db.execute("UPDATE workflows SET version=?,status='planning',updated_at=? WHERE id=?", (version, now(), wf['id']))
+            enqueue(db, 'plan', wf['id'], {'input_version': version})
+        return after
+
+
+def save_answers(wid, request):
+    with connection(True) as db:
+        wf = row(db, 'workflows', wid)
+        check_version(wf['version'], request.expected_version)
+        if wf['status'] not in ('waiting_user', 'draft_ready', 'generation_failed'):
+            fail(409, 'WORKFLOW_BUSY', '현재 상태에서는 답변을 수정할 수 없습니다.')
+        questions = {q['question_id']: q for q in json.loads(wf['questions'])}
+        answers = json.loads(wf['answers'])
+        ids = [a.question_id for a in request.answers]
+        if len(ids) != len(set(ids)):
+            fail(422, 'DUPLICATE_ANSWER', '동일 질문에 답변이 중복되었습니다.')
+        for answer in request.answers:
+            if answer.question_id not in questions:
+                fail(422, 'UNKNOWN_QUESTION', '현재 질문이 아닙니다.')
+            question = questions[answer.question_id]
+            if question.get('answer_type') == 'choice' and not answer.unknown and answer.value not in question['options']:
+                fail(422, 'INVALID_ANSWER', '선택지 중에서 답변해 주세요.')
+            if question.get('answer_type') == 'date' and answer.value:
+                from datetime import datetime
+                try:
+                    datetime.fromisoformat(answer.value.replace('Z', '+00:00'))
+                except ValueError:
+                    fail(422, 'INVALID_ANSWER', '날짜 형식이 올바르지 않습니다.')
+            answers[answer.question_id] = answer.model_dump()
+        ready = all(not q['required'] or (answers.get(qid, {}).get('value') or '').strip() for qid, q in questions.items())
+        version = wf['version'] + 1
+        status = 'generating' if ready else 'waiting_user'
+        db.execute('UPDATE workflows SET answers=?,version=?,status=?,updated_at=? WHERE id=?', (dump(answers), version, status, now(), wid))
+        history(db, wid, 'answers', answers)
+        if ready:
+            enqueue(db, 'draft', wid, {'input_version': version})
+        return workflow_data(db, row(db, 'workflows', wid))
+
+
+def edit_draft(did, patch):
+    changes = patch.model_dump(exclude_unset=True)
+    with connection(True) as db:
+        draft = row(db, 'drafts', did)
+        wf = row(db, 'workflows', draft['workflow_id'])
+        check_version(draft['version'], patch.expected_version)
+        if wf['status'] != 'draft_ready' or wf['draft_id'] != did:
+            fail(409, 'DRAFT_NOT_EDITABLE', '현재 승인 가능한 초안이 아닙니다.')
+        changes.pop('expected_version')
+        if not changes or any(v is None for v in changes.values()):
+            fail(422, 'INVALID_CHANGE', '변경할 값을 입력해 주세요.')
+        history(db, wf['id'], 'draft_before_edit', draft_data(draft))
+        if 'to' in changes:
+            changes['recipients'] = dump(changes.pop('to'))
+        if 'cc' in changes:
+            changes['cc'] = dump(changes['cc'])
+        changes['version'] = draft['version'] + 1
+        db.execute('UPDATE drafts SET ' + ','.join(f'{k}=?' for k in changes) + ' WHERE id=?', (*changes.values(), did))
+        db.execute('UPDATE workflows SET version=version+1,updated_at=? WHERE id=?', (now(), wf['id']))
+        return workflow_data(db, row(db, 'workflows', wf['id']))
+
+
+def approve(did, request, key):
+    payload = request.model_dump()
+    scope = f'approve:{did}'
+    with connection(True) as db:
+        prior = idem_get(db, scope, key, payload)
+        if prior:
+            return prior
+        draft = draft_data(row(db, 'drafts', did))
+        wf = row(db, 'workflows', draft['workflow_id'])
+        check_version(draft['version'], request.expected_draft_version)
+        check_version(wf['version'], request.expected_workflow_version)
+        if wf['status'] != 'draft_ready' or wf['draft_id'] != did:
+            fail(409, 'NOT_READY', '최신 초안만 승인할 수 있습니다.')
+        actions = {a.task_id: a.after_send for a in request.completion_actions}
+        covered = set(draft['covered_task_ids'])
+        if len(actions) != len(request.completion_actions) or set(actions) != covered or set(request.task_versions) != covered:
+            fail(422, 'INVALID_TASKS', '초안에 포함된 업무와 승인 대상이 일치해야 합니다.')
+        modes = {i['task_id']: i['reply_mode'] for i in json.loads(wf['items'])}
+        for tid in covered:
+            task = row(db, 'tasks', tid)
+            check_version(task['version'], request.task_versions[tid])
+            check_version(task['version'], draft['task_versions'][tid])
+            if modes[tid] == 'manual_action' and actions[tid] != 'unchanged':
+                fail(422, 'MANUAL_TASK', '수동 작업을 답장으로 완료할 수 없습니다.')
+        mail = json.loads(row(db, 'mails', wf['mail_id'])['payload'])
+        delivery_id = uid()
+        snapshot = {'from': 'me@orbit.local', 'to': draft['to'], 'cc': draft['cc'],
+                    'subject': draft['subject'], 'body': draft['body'], 'mail_id': wf['mail_id'],
+                    'in_reply_to': mail.get('message_id'), 'references': mail.get('references', []) + ([mail['message_id']] if mail.get('message_id') else []),
+                    'completion_actions': actions, 'task_versions': request.task_versions,
+                    'approved_at': now(), 'approved_by': 'local-user'}
+        db.execute('INSERT INTO deliveries(id,workflow_id,draft_id,draft_version,status,snapshot,snapshot_hash,message_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                   (delivery_id, wf['id'], did, draft['version'], 'queued_send', dump(snapshot), digest(snapshot), f'<{delivery_id}@orbit.local>', now()))
+        db.execute("UPDATE workflows SET status='queued_send',version=version+1,updated_at=? WHERE id=?", (now(), wf['id']))
+        history(db, wf['id'], 'approved', snapshot)
+        enqueue(db, 'send', delivery_id, {})
+        response = {'delivery_id': delivery_id, 'status': 'queued_send'}
+        idem_put(db, scope, key, payload, response)
+        return response

@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import App from './App';
+
+let workflow;
+let requests;
+const task = {id:'t1',mail_id:'m1',content:'일정 문의 답장',priority:'P2',status:'todo',version:1,
+  due_at:null,extraction:{work_category:'정보',estimated_duration:2,evidence:[]},priority_result:{quick_win:true,human_readable_reason:'간단한 답장 업무'}};
+const mail = {id:'m1',subject:'일정 문의',body:'일정을 알려주세요',sender:{name:'김담당',email:'sender@example.com'},analysis_status:'succeeded'};
+
+beforeEach(() => {
+  workflow = {id:'w1',mail_id:'m1',version:2,status:'draft_ready',subject:'일정 문의',items:[{task_id:'t1',reply_mode:'reply_only'}],questions:[],answers:{},
+    current_draft:{id:'d1',version:1,to:['sender@example.com'],cc:[],subject:'Re: 일정 문의',body:'화요일 오후 2시 가능합니다.',covered_task_ids:['t1'],task_versions:{t1:1}}};
+  requests=[];
+  vi.stubGlobal('EventSource',class {addEventListener(){} close(){}});
+  vi.stubGlobal('fetch',vi.fn(async (url,options={})=>{
+    const path=url.replace('/api','');
+    const body=options.body?JSON.parse(options.body):null;
+    requests.push({path,method:options.method||'GET',body});
+    let data;
+    if(path==='/tasks')data={items:[task]};
+    else if(path==='/mails')data={items:[mail]};
+    else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
+    else if(path==='/deliveries')data={items:[]};
+    else if(path==='/notifications')data={items:[],unread_count:0};
+    else if(path==='/reply-drafts/d1'&&options.method==='PATCH'){
+      workflow.current_draft={...workflow.current_draft,...body,version:2};
+      workflow.version=3;
+      data=structuredClone(workflow);
+    } else if(path==='/reply-drafts/d1/approve-and-send'){
+      workflow.status='queued_send';workflow.version++;
+      data={delivery_id:'delivery-1',status:'queued_send'};
+    } else throw new Error('Unexpected API path '+path);
+    return {ok:true,json:async()=>data};
+  }));
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+
+async function openDraft(user){
+  await screen.findByText('일정 문의 답장');
+  await user.click(screen.getByRole('button',{name:/답장 초안/}));
+  await user.click(await screen.findByRole('button',{name:/일정 문의/}));
+  return screen.getByRole('dialog');
+}
+
+test('approval requires explicit confirmation and submits the current snapshot versions',async()=>{
+  const user=userEvent.setup();render(<App/>);
+  const dialog=await openDraft(user);
+  const send=within(dialog).getByRole('button',{name:'승인하고 목업 발송'});
+  expect(send.disabled).toBe(true);
+  expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(false);
+  await user.click(within(dialog).getByRole('checkbox'));
+  expect(send.disabled).toBe(false);
+  await user.click(send);
+  await waitFor(()=>expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(true));
+  const submitted=requests.find(r=>r.path.endsWith('approve-and-send')).body;
+  expect(submitted.expected_draft_version).toBe(1);
+  expect(submitted.expected_workflow_version).toBe(2);
+  expect(submitted.completion_actions).toEqual([{task_id:'t1',after_send:'done'}]);
+});
+
+test('editing invalidates confirmation until saved, and approval uses the saved version',async()=>{
+  const user=userEvent.setup();render(<App/>);
+  let dialog=await openDraft(user);
+  await user.click(within(dialog).getByRole('checkbox'));
+  const body=within(dialog).getByLabelText('답장 내용');
+  await user.clear(body);await user.type(body,'오후 3시로 변경합니다.');
+  expect(within(dialog).getByRole('checkbox').checked).toBe(false);
+  expect(within(dialog).getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
+  await user.click(within(dialog).getByRole('button',{name:'수정 내용 저장'}));
+  await waitFor(()=>expect(workflow.version).toBe(3));
+  dialog=screen.getByRole('dialog');
+  await waitFor(()=>expect(within(dialog).getByRole('checkbox').disabled).toBe(false));
+  await user.click(within(dialog).getByRole('checkbox'));
+  await user.click(within(dialog).getByRole('button',{name:'승인하고 목업 발송'}));
+  await waitFor(()=>expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(true));
+  expect(requests.find(r=>r.path.endsWith('approve-and-send')).body.expected_draft_version).toBe(2);
+  expect(workflow.current_draft.body).toBe('오후 3시로 변경합니다.');
+});

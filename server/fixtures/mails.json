@@ -1,0 +1,92 @@
+[
+  {
+    "source": "demo",
+    "external_mail_id": "meeting",
+    "thread_id": "meeting",
+    "received_at": "2026-12-10T00:00:00Z",
+    "sender": {
+      "name": "김서연",
+      "email": "meeting@example.com",
+      "department": "기획팀"
+    },
+    "to": [
+      "me@orbit.local"
+    ],
+    "subject": "다음 주 미팅 일정 문의",
+    "body": "다음 주 화요일에 미팅 가능한 시간을 알려주세요.\n프로젝트 실무 담당자 정보를 알려주세요.",
+    "attachments": [],
+    "message_id": "<meeting@example.com>"
+  },
+  {
+    "source": "demo",
+    "external_mail_id": "receipt",
+    "thread_id": "receipt",
+    "received_at": "2026-12-10T00:00:00Z",
+    "sender": {
+      "name": "박민준",
+      "email": "receipt@example.com",
+      "department": "디자인팀"
+    },
+    "to": [
+      "me@orbit.local"
+    ],
+    "subject": "자료 수신 확인 요청",
+    "body": "공유한 디자인 가이드 수신 확인 답장 부탁드립니다.",
+    "attachments": [],
+    "message_id": "<receipt@example.com>"
+  },
+  {
+    "source": "demo",
+    "external_mail_id": "incident",
+    "thread_id": "incident",
+    "received_at": "2026-12-10T00:00:00Z",
+    "sender": {
+      "name": "이정우",
+      "email": "incident@example.com",
+      "department": "플랫폼팀"
+    },
+    "to": [
+      "me@orbit.local"
+    ],
+    "subject": "[긴급] 결제 서비스 장애 대응",
+    "body": "결제 서비스 장애 원인을 확인하고 복구해 주세요.",
+    "attachments": [],
+    "message_id": "<incident@example.com>"
+  },
+  {
+    "source": "demo",
+    "external_mail_id": "review",
+    "thread_id": "review",
+    "received_at": "2026-12-10T00:00:00Z",
+    "sender": {
+      "name": "최유진",
+      "email": "review@example.com",
+      "department": "사업팀"
+    },
+    "to": [
+      "me@orbit.local"
+    ],
+    "subject": "오늘 제안서 검토 요청",
+    "body": "오늘 제안서의 범위와 일정을 검토해 주세요.",
+    "attachments": [],
+    "message_id": "<review@example.com>"
+  },
+  {
+    "source": "demo",
+    "external_mail_id": "notice",
+    "thread_id": "notice",
+    "received_at": "2026-12-10T00:00:00Z",
+    "sender": {
+      "name": "운영팀",
+      "email": "notice@example.com",
+      "department": "경영지원"
+    },
+    "to": [
+      "me@orbit.local"
+    ],
+    "subject": "[공지] 사무실 정기 점검 안내",
+    "body": "이번 주 토요일 사무실 정기 점검이 예정되어 있습니다.",
+    "attachments": [],
+    "message_id": "<notice@example.com>"
+  }
+]

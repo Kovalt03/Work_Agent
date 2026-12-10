@@ -1,0 +1,234 @@
+import asyncio
+import json
+import secrets
+import sqlite3
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from . import config, service
+from .db import connection, dump, enqueue, history, initialize, now
+from .models import Mail, TaskPatch, AnswerRequest, DraftPatch, Approval, Version
+from .worker import run_worker
+
+
+@asynccontextmanager
+async def lifespan(app):
+    initialize()
+    worker = asyncio.create_task(run_worker()) if config.WORKER_ENABLED else None
+    yield
+    if worker:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+
+
+app = FastAPI(title='Orbit Backend', version='0.2.0', lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
+
+
+@app.middleware('http')
+async def local_security(request: Request, call_next):
+    origin = request.headers.get('origin')
+    if origin and origin not in ('http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://localhost:8000'):
+        return JSONResponse({'error': {'code': 'ORIGIN_REJECTED', 'message': '허용되지 않은 출처입니다.'}}, 403)
+    if request.method in ('POST', 'PUT', 'PATCH'):
+        # Consume at most 2 MiB even for chunked requests.
+        total = bytearray()
+        async for chunk in request.stream():
+            total.extend(chunk)
+            if len(total) > 2 * 1024 * 1024:
+                return JSONResponse({'error': {'code': 'TOO_LARGE', 'message': '입력 크기를 초과했습니다.'}}, 413)
+        request._body = bytes(total)
+    return await call_next(request)
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    detail = exc.detail if isinstance(exc.detail, dict) else {'code': 'ERROR', 'message': str(exc.detail)}
+    return JSONResponse({'error': detail}, status_code=exc.status_code)
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def db_error(request, exc):
+    return JSONResponse({'error': {'code': 'DB_UNAVAILABLE', 'message': '저장소가 사용 중입니다. 다시 시도해 주세요.'}}, 503)
+
+
+@app.get('/health/ready')
+def health():
+    with connection() as db:
+        db.execute('SELECT 1 FROM schema_version').fetchone()
+    return {'status': 'ok', 'mode': 'local', 'delivery': 'mock'}
+
+
+@app.post('/internal/mail-ingest')
+def mail_ingest(mail: Mail, authorization: str = Header(default='')):
+    if not secrets.compare_digest(authorization, f'Bearer {config.INGEST_TOKEN}'):
+        service.fail(401, 'UNAUTHORIZED', '내부 서비스 토큰이 필요합니다.')
+    data, status = service.ingest(mail)
+    return JSONResponse(data, status_code=status)
+
+
+@app.post('/api/demo/ingest')
+def demo_ingest(mail: Mail):
+    data, status = service.ingest(mail)
+    return JSONResponse(data, status_code=status)
+
+
+@app.get('/api/demo/samples')
+def samples():
+    return json.loads((config.ROOT / 'server' / 'fixtures' / 'mails.json').read_text())
+
+
+@app.get('/api/mails')
+def mails():
+    with connection() as db:
+        result = []
+        for m in db.execute('SELECT * FROM mails ORDER BY created_at DESC').fetchall():
+            result.append({**json.loads(m['payload']), 'id': m['id'], 'analysis_status': m['status'], 'created_at': m['created_at']})
+        return {'items': result}
+
+
+@app.get('/api/mails/{mid}')
+def mail_detail(mid: str):
+    with connection() as db:
+        m = service.row(db, 'mails', mid)
+        runs = [dict(r) for r in db.execute('SELECT * FROM analysis_runs WHERE mail_id=? ORDER BY created_at DESC', (mid,)).fetchall()]
+        for r in runs:
+            r['result'] = json.loads(r['result']) if r['result'] else None
+        return {**json.loads(m['payload']), 'id': mid, 'analysis_status': m['status'], 'analyses': runs}
+
+
+@app.post('/api/mails/{mid}/analyses', status_code=202)
+def reanalyze(mid: str, idempotency_key: str = Header(default='')):
+    with connection(True) as db:
+        prior = service.idem_get(db, f'analyze:{mid}', idempotency_key, {})
+        if prior:
+            return prior
+        service.row(db, 'mails', mid)
+        if db.execute("SELECT 1 FROM jobs WHERE kind='analyze' AND entity_id=? AND status IN ('queued','running')", (mid,)).fetchone():
+            service.fail(409, 'ANALYSIS_ALREADY_RUNNING', '이미 분석 중입니다.')
+        jid = enqueue(db, 'analyze', mid, {'reference_time': now()})
+        db.execute("UPDATE mails SET status='queued' WHERE id=?", (mid,))
+        response = {'job_id': jid, 'status': 'queued'}
+        service.idem_put(db, f'analyze:{mid}', idempotency_key, {}, response)
+        return response
+
+
+@app.get('/api/tasks')
+def tasks():
+    with connection() as db:
+        return {'items': [service.task_data(t) for t in db.execute('SELECT * FROM tasks ORDER BY priority,created_at').fetchall()]}
+
+
+@app.patch('/api/tasks/{tid}')
+def task_update(tid: str, patch: TaskPatch):
+    return service.update_task(tid, patch)
+
+
+@app.get('/api/tasks/{tid}/history')
+def task_history(tid: str):
+    with connection() as db:
+        service.row(db, 'tasks', tid)
+        return {'items': [dict(r) for r in db.execute('SELECT * FROM task_changes WHERE task_id=? ORDER BY created_at DESC', (tid,))]}
+
+
+@app.get('/api/reply-workflows')
+def workflows():
+    with connection() as db:
+        return {'items': [service.workflow_data(db, w) for w in db.execute('SELECT * FROM workflows ORDER BY created_at DESC').fetchall()]}
+
+
+@app.get('/api/reply-workflows/{wid}')
+def workflow(wid: str):
+    with connection() as db:
+        return service.workflow_data(db, service.row(db, 'workflows', wid))
+
+
+@app.put('/api/reply-workflows/{wid}/answers')
+def answers(wid: str, request: AnswerRequest):
+    return service.save_answers(wid, request)
+
+
+@app.post('/api/reply-workflows/{wid}/generate', status_code=202)
+def generate(wid: str, request: Version):
+    with connection(True) as db:
+        wf = service.row(db, 'workflows', wid)
+        service.check_version(wf['version'], request.expected_version)
+        if wf['status'] not in ('draft_ready', 'generation_failed'):
+            service.fail(409, 'NOT_READY', '현재 상태에서는 재생성할 수 없습니다.')
+        version = wf['version'] + 1
+        # Replanning handles both initial plan failure and draft failure consistently.
+        db.execute("UPDATE workflows SET status='planning',version=?,error=NULL WHERE id=?", (version, wid))
+        enqueue(db, 'plan', wid, {'input_version': version})
+        return {'status': 'planning'}
+
+
+@app.post('/api/reply-workflows/{wid}/cancel')
+def cancel(wid: str, request: Version):
+    with connection(True) as db:
+        wf = service.row(db, 'workflows', wid)
+        service.check_version(wf['version'], request.expected_version)
+        if wf['status'] in ('queued_send', 'sending', 'sent', 'send_unknown'):
+            service.fail(409, 'NOT_CANCELLABLE', '발송 요청된 초안은 취소할 수 없습니다.')
+        db.execute("UPDATE workflows SET status='cancelled',version=version+1 WHERE id=?", (wid,))
+        history(db, wid, 'cancelled', {'actor': 'local-user'})
+        return {'status': 'cancelled'}
+
+
+@app.patch('/api/reply-drafts/{did}')
+def draft_edit(did: str, patch: DraftPatch):
+    return service.edit_draft(did, patch)
+
+
+@app.post('/api/reply-drafts/{did}/approve-and-send', status_code=202)
+def approve(did: str, request: Approval, idempotency_key: str = Header(default='')):
+    return service.approve(did, request, idempotency_key)
+
+
+@app.get('/api/deliveries')
+def deliveries():
+    with connection() as db:
+        items = []
+        for d in db.execute('SELECT * FROM deliveries ORDER BY created_at DESC').fetchall():
+            items.append({**dict(d), 'snapshot': json.loads(d['snapshot'])})
+        return {'items': items}
+
+
+@app.get('/api/notifications')
+def notifications():
+    with connection() as db:
+        rows = db.execute('SELECT * FROM notifications ORDER BY id DESC LIMIT 100').fetchall()
+        return {'items': [{**dict(n), 'payload': json.loads(n['payload'])} for n in rows],
+                'unread_count': db.execute('SELECT COUNT(*) FROM notifications WHERE read_at IS NULL').fetchone()[0]}
+
+
+@app.patch('/api/notifications/{nid}')
+def read_notification(nid: int):
+    with connection(True) as db:
+        service.row(db, 'notifications', nid)
+        db.execute('UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=?', (now(), nid))
+    return {'read': True}
+
+
+@app.get('/api/events')
+async def events(request: Request, after: int = 0):
+    try:
+        cursor = int(request.headers.get('last-event-id', after))
+    except ValueError:
+        service.fail(400, 'INVALID_CURSOR', '올바른 커서가 필요합니다.')
+
+    async def stream():
+        nonlocal cursor
+        while not await request.is_disconnected():
+            with connection() as db:
+                rows = db.execute('SELECT * FROM notifications WHERE id>? ORDER BY id LIMIT 100', (cursor,)).fetchall()
+            for r in rows:
+                cursor = r['id']
+                payload = {**json.loads(r['payload']), 'notification_id': str(cursor), 'type': r['type']}
+                yield f'id: {cursor}\nevent: {r["type"]}\ndata: {dump(payload)}\n\n'
+            if not rows:
+                yield ': heartbeat\n\n'
+            await asyncio.sleep(1)
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

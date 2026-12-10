@@ -1,0 +1,223 @@
+import asyncio
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from back import config, worker
+from back.db import connection, initialize
+from back.main import app
+from server import main as mock
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'DB_PATH', tmp_path / 'test.db')
+    monkeypatch.setattr(config, 'WORKER_ENABLED', False)
+    monkeypatch.setattr(mock, 'MOCK_DB', tmp_path / 'outbox.db')
+    async def call(path, payload):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mock.app), base_url='http://mock') as c:
+            r = await c.post(path, json=payload, headers={'Authorization': 'Bearer local-agent-token'})
+            r.raise_for_status()
+            return r.json()
+    monkeypatch.setattr(worker, 'call_agent', call)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def mail():
+    return json.loads((Path(__file__).parents[2] / 'server/fixtures/mails.json').read_text())[0]
+
+
+def drain():
+    async def run():
+        for _ in range(20):
+            if not await worker.process_one():
+                return
+        raise AssertionError('Queue did not drain')
+    asyncio.run(run())
+
+
+def ingest(client, mail):
+    r = client.post('/internal/mail-ingest', json=mail, headers={'Authorization': 'Bearer local-ingest-token'})
+    assert r.status_code == 202, r.text
+    return r.json()['mail_id']
+
+
+def ready_draft(client, mail):
+    ingest(client, mail)
+    drain()
+    w = client.get('/api/reply-workflows').json()['items'][0]
+    assert w['status'] == 'waiting_user'
+    r = client.put(f"/api/reply-workflows/{w['id']}/answers", json={'expected_version': w['version'], 'answers': [
+        {'question_id': q['question_id'], 'value': '화요일 오후 2시, 담당자는 김민수입니다.', 'unknown': False} for q in w['questions']]})
+    assert r.status_code == 200, r.text
+    drain()
+    w = client.get(f"/api/reply-workflows/{w['id']}").json()
+    assert w['status'] == 'draft_ready', w
+    return w
+
+
+def approval(w):
+    d = w['current_draft']
+    return {'expected_draft_version': d['version'], 'expected_workflow_version': w['version'],
+            'task_versions': d['task_versions'], 'completion_actions': [{'task_id': tid, 'after_send': 'done'} for tid in d['covered_task_ids']]}
+
+
+def test_complete_flow_requires_approval_and_preserves_edit(client, mail):
+    w = ready_draft(client, mail)
+    assert client.get('/api/deliveries').json()['items'] == []
+    d = w['current_draft']
+    edited = client.patch(f"/api/reply-drafts/{d['id']}", json={'expected_version': d['version'], 'body': '사용자가 수정한 최종 답장입니다.'})
+    assert edited.status_code == 200
+    stale = client.post(f"/api/reply-drafts/{d['id']}/approve-and-send", json=approval(w), headers={'Idempotency-Key':'old'})
+    assert stale.status_code == 409
+    w = edited.json()
+    path = f"/api/reply-drafts/{d['id']}/approve-and-send"
+    r = client.post(path, json=approval(w), headers={'Idempotency-Key':'approve-1'})
+    assert r.status_code == 202, r.text
+    assert client.post(path, json=approval(w), headers={'Idempotency-Key':'approve-1'}).json() == r.json()
+    assert client.post(path, json=approval(w), headers={'Idempotency-Key':'approve-2'}).status_code == 409
+    t = client.get('/api/tasks').json()['items'][0]
+    assert client.patch('/api/tasks/'+t['id'], json={'expected_version':t['version'],'status':'done'}).status_code == 409
+    drain()
+    deliveries = client.get('/api/deliveries').json()['items']
+    assert len(deliveries) == 1 and deliveries[0]['status'] == 'sent'
+    assert deliveries[0]['snapshot']['body'] == '사용자가 수정한 최종 답장입니다.'
+    assert all(t['status'] == 'done' for t in client.get('/api/tasks').json()['items'])
+    assert len(mock.outbox()['items']) == 1
+
+
+def test_ingest_idempotency_and_conflict(client, mail):
+    ingest(client, mail)
+    r = client.post('/api/demo/ingest', json=mail)
+    assert r.status_code == 200 and r.json()['duplicate']
+    assert client.post('/api/demo/ingest', json={**mail, 'body':'다른 내용'}).status_code == 409
+    with connection() as db:
+        assert db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 1
+        assert db.execute('SELECT COUNT(*) FROM notifications').fetchone()[0] == 1
+
+
+def test_no_tasks_is_success(client, mail):
+    mid = ingest(client, {**mail,'subject':'[공지] 안내'})
+    drain()
+    assert client.get('/api/tasks').json()['items'] == []
+    assert client.get('/api/mails/'+mid).json()['analysis_status'] == 'succeeded'
+    assert client.get('/api/reply-workflows').json()['items'] == []
+
+
+def test_manual_action_no_draft(client, mail):
+    ingest(client, {**mail, 'body':'결제 장애를 복구해 주세요.'})
+    drain()
+    w = client.get('/api/reply-workflows').json()['items'][0]
+    assert w['status'] == 'cancelled' and w['current_draft'] is None
+
+
+def test_unknown_answer_does_not_generate(client, mail):
+    ingest(client, mail)
+    drain()
+    w = client.get('/api/reply-workflows').json()['items'][0]
+    r = client.put(f"/api/reply-workflows/{w['id']}/answers", json={'expected_version':w['version'], 'answers':[
+        {'question_id':q['question_id'],'unknown':True,'value':None} for q in w['questions']]})
+    assert r.status_code == 200
+    assert r.json()['status'] == 'waiting_user'
+    drain()
+    assert client.get('/api/deliveries').json()['items'] == []
+
+
+def test_optimistic_lock_and_reanalysis_preserve_user_changes(client, mail):
+    mid = ingest(client, mail)
+    drain()
+    t = client.get('/api/tasks').json()['items'][0]
+    patch = {'expected_version':t['version'],'content':'사용자가 수정한 업무'}
+    assert client.patch('/api/tasks/'+t['id'],json=patch).status_code == 200
+    assert client.patch('/api/tasks/'+t['id'],json=patch).status_code == 409
+    assert client.post(f'/api/mails/{mid}/analyses', json={}, headers={'Idempotency-Key':'reanalysis'}).status_code == 202
+    drain()
+    tasks = client.get('/api/tasks').json()['items']
+    assert len(tasks) == 2
+    assert next(x for x in tasks if x['id']==t['id'])['content'] == patch['content']
+    assert any(n['type']=='analysis.review_required' for n in client.get('/api/notifications').json()['items'])
+
+
+def test_contract_mismatch_is_atomic(client, mail, monkeypatch):
+    async def bad(path, payload):
+        result = mock.analyze(payload)
+        result['mail_id'] = 'wrong'
+        return result
+    monkeypatch.setattr(worker, 'call_agent', bad)
+    mid = ingest(client, mail)
+    drain()
+    assert client.get('/api/mails/'+mid).json()['analysis_status'] == 'failed'
+    assert client.get('/api/tasks').json()['items'] == []
+
+
+def test_service_auth_origin_and_validation(client, mail):
+    assert client.post('/internal/mail-ingest',json=mail).status_code == 401
+    assert client.post('/api/demo/ingest',json=mail,headers={'Origin':'https://evil.example'}).status_code == 403
+    assert client.post('/api/demo/ingest',json={**mail,'received_at':'2026-12-10T00:00:00'}).status_code == 422
+    assert client.post('/api/demo/ingest',json={**mail,'subject':'Hi\r\nBcc: x@example.com'}).status_code == 422
+
+
+def test_send_unknown_never_auto_retries(client, mail, monkeypatch):
+    w = ready_draft(client, mail)
+    client.post(f"/api/reply-drafts/{w['current_draft']['id']}/approve-and-send", json=approval(w), headers={'Idempotency-Key':'send'})
+    calls = []
+    async def timeout(path, payload):
+        calls.append(path)
+        raise httpx.ReadTimeout('lost receipt')
+    monkeypatch.setattr(worker,'call_agent',timeout)
+    drain(); drain()
+    assert calls == ['/mock/send']
+    assert client.get('/api/deliveries').json()['items'][0]['status']=='send_unknown'
+    assert all(t['status']=='todo' for t in client.get('/api/tasks').json()['items'])
+
+
+def test_restart_lease_recovery(client, mail):
+    ingest(client, mail)
+    with connection(True) as db:
+        db.execute("UPDATE jobs SET status='running',attempt=1,lease_until=?",(time.time()-1,))
+    drain()
+    assert len(client.get('/api/tasks').json()['items'])==2
+    initialize()
+    assert len(client.get('/api/tasks').json()['items'])==2
+
+
+def test_no_question_draft(client, mail):
+    ingest(client, {**mail,'body':'자료 수신 확인 답장 부탁드립니다.'})
+    drain()
+    assert client.get('/api/reply-workflows').json()['items'][0]['status']=='draft_ready'
+
+
+def test_concurrent_duplicate_ingest_has_one_job(client, mail):
+    def submit(_):
+        return client.post('/api/demo/ingest', json=mail)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        responses = list(pool.map(submit, range(10)))
+    assert sum(r.status_code == 202 for r in responses) == 1
+    assert sum(r.status_code == 200 for r in responses) == 9
+    assert len({r.json()['mail_id'] for r in responses}) == 1
+    with connection() as db:
+        assert db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 1
+
+
+def test_stale_draft_after_task_edit_cannot_be_approved(client, mail):
+    w = ready_draft(client, mail)
+    task = client.get('/api/tasks').json()['items'][0]
+    assert client.patch('/api/tasks/'+task['id'], json={'expected_version':task['version'],'content':'바뀐 업무 내용'}).status_code == 200
+    r = client.post(f"/api/reply-drafts/{w['current_draft']['id']}/approve-and-send", json=approval(w),headers={'Idempotency-Key':'stale'})
+    assert r.status_code == 409
+    assert client.get('/api/deliveries').json()['items'] == []
+
+
+def test_expired_send_lease_becomes_unknown_without_second_send(client, mail):
+    w = ready_draft(client, mail)
+    client.post(f"/api/reply-drafts/{w['current_draft']['id']}/approve-and-send",json=approval(w),headers={'Idempotency-Key':'lease'})
+    with connection(True) as db:
+        db.execute("UPDATE jobs SET status='running',lease_until=? WHERE kind='send'",(time.time()-1,))
+    drain()
+    assert client.get('/api/deliveries').json()['items'][0]['status'] == 'send_unknown'
+    assert mock.outbox()['items'] == []

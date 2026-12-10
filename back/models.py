@@ -1,0 +1,138 @@
+from datetime import datetime, timezone
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+import re
+
+
+def address(value):
+    if not re.fullmatch(r'[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+', value) or len(value) > 254:
+        raise ValueError('올바른 이메일 주소를 입력해 주세요.')
+    return value
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Sender(Strict):
+    email: str
+    name: str | None = None
+    department: str | None = None
+    _email = field_validator('email')(address)
+
+
+class Attachment(Strict):
+    external_attachment_id: str
+    filename: str
+    content_type: str
+    size_bytes: int = Field(ge=0)
+    sha256: str | None = None
+
+
+class Mail(Strict):
+    source: str = Field(min_length=1, max_length=100)
+    external_mail_id: str = Field(min_length=1, max_length=500)
+    thread_id: str | None = None
+    received_id: str | None = None
+    received_at: datetime
+    sender: Sender
+    to: list[str] = Field(min_length=1, max_length=100)
+    subject: str = Field(max_length=1000)
+    body: str = Field(max_length=1_000_000)
+    attachments: list[Attachment] = Field(default_factory=list, max_length=100)
+    message_id: str | None = None
+    in_reply_to: str | None = None
+    references: list[str] = Field(default_factory=list)
+    reply_to: list[str] = Field(default_factory=list)
+
+    @field_validator('received_at')
+    @classmethod
+    def aware(cls, value):
+        if value.tzinfo is None:
+            raise ValueError('시간대가 필요합니다.')
+        return value.astimezone(timezone.utc)
+
+    @field_validator('to', 'reply_to')
+    @classmethod
+    def emails(cls, value):
+        return [address(v) for v in value]
+
+    @field_validator('subject', 'message_id', 'in_reply_to')
+    @classmethod
+    def header(cls, value):
+        if value and ('\r' in value or '\n' in value):
+            raise ValueError('헤더에는 줄바꿈을 넣을 수 없습니다.')
+        return value
+
+    @field_validator('references')
+    @classmethod
+    def refs(cls, value):
+        for v in value:
+            cls.header(v)
+        return value
+
+
+class TaskPatch(Strict):
+    expected_version: int
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
+    priority: Literal['P0', 'P1', 'P2', 'P3'] | None = None
+    override_reason: str | None = None
+    status: Literal['todo', 'in_progress', 'waiting', 'done', 'cancelled'] | None = None
+    due_at: datetime | None = None
+    needs_review: bool | None = None
+
+    @field_validator('due_at')
+    @classmethod
+    def aware(cls, value):
+        return Mail.aware(value) if value else None
+
+
+class Answer(Strict):
+    question_id: str
+    value: str | None = Field(default=None, max_length=10000)
+    unknown: bool = False
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if self.unknown and self.value is not None:
+            raise ValueError('알 수 없음 선택 시 답변은 null이어야 합니다.')
+        return self
+
+
+class AnswerRequest(Strict):
+    expected_version: int
+    answers: list[Answer] = Field(min_length=1)
+
+
+class DraftPatch(Strict):
+    expected_version: int
+    to: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    cc: list[str] | None = Field(default=None, max_length=100)
+    subject: str | None = Field(default=None, max_length=1000)
+    body: str | None = Field(default=None, min_length=1, max_length=100000)
+
+    @field_validator('to', 'cc')
+    @classmethod
+    def emails(cls, value):
+        return [address(v) for v in value] if value is not None else None
+
+    @field_validator('subject')
+    @classmethod
+    def header(cls, value):
+        return Mail.header(value)
+
+
+class Completion(Strict):
+    task_id: str
+    after_send: Literal['done', 'waiting', 'unchanged']
+
+
+class Approval(Strict):
+    expected_draft_version: int
+    expected_workflow_version: int
+    task_versions: dict[str, int]
+    completion_actions: list[Completion]
+
+
+class Version(Strict):
+    expected_version: int

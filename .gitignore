@@ -1,0 +1,29 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Frontend dependencies and generated artifacts
+node_modules/
+front/dist/
+coverage/
+
+# Local SQLite data (schema and fixtures are tracked)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# OS and runtime files
+.DS_Store
+*.log
+*.pid

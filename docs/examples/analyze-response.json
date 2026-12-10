@@ -1,0 +1,66 @@
+{
+  "job_id": "20000000-0000-4000-8000-000000000001",
+  "analysis_run_id": "30000000-0000-4000-8000-000000000001",
+  "mail_id": "10000000-0000-4000-8000-000000000001",
+  "model": "qwen3:4b",
+  "prompt_version": "example-prompt-v1",
+  "policy_version": "proposed-policy-v0.1",
+  "reference_time": "2026-12-10T00:00:01Z",
+  "requests": [
+    {
+      "item_index": 0,
+      "extraction": {
+        "content": "운영 보고서를 검토한다",
+        "task_type": "action",
+        "work_category": "운영",
+        "work_subcategory": "보고서 검토",
+        "task_action": "검토",
+        "importance": "medium",
+        "importance_reason": "팀 회의 자료의 준비에 영향을 준다",
+        "impact_confidence": 0.85,
+        "situation_urgency": "low",
+        "incident_confirmed": false,
+        "due_text": "오늘 오후 3시까지",
+        "due_at": "2026-12-10T06:00:00Z",
+        "due_type": "relative",
+        "bottleneck": null,
+        "estimated_duration": 20,
+        "evidence": [
+          {
+            "field": "content",
+            "quote": "운영 보고서를 검토해 주세요.",
+            "source": "body"
+          },
+          {
+            "field": "importance",
+            "quote": "팀 회의 자료로 사용합니다.",
+            "source": "body"
+          },
+          {
+            "field": "due_at",
+            "quote": "오늘 오후 3시까지",
+            "source": "body"
+          },
+          {
+            "field": "estimated_duration",
+            "quote": "검토는 약 20분 걸립니다.",
+            "source": "body"
+          }
+        ]
+      },
+      "priority_result": {
+        "priority": "P2",
+        "urgency": "medium",
+        "deadline_urgency": "soon",
+        "overdue": false,
+        "service_class": "fixed_date",
+        "quick_win": false,
+        "reason_code": [
+          "FIXED_DEADLINE"
+        ],
+        "human_readable_reason": "팀 회의 자료 검토 요청으로, 기준 시각에서 약 6시간 뒤 마감이므로 P2로 분류했습니다.",
+        "needs_review": false
+      }
+    }
+  ]
+}
