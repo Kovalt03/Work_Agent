@@ -6,7 +6,7 @@ import httpx
 from . import config
 from .contracts import validate_analysis
 from .db import connection, dump, enqueue, history, notify, now, uid
-from .service import create_workflow, row, task_data
+from .service import create_workflow, row, task_data, progress_times
 
 log = logging.getLogger(__name__)
 
@@ -177,7 +177,10 @@ def apply(db, job, payload, result):
         for tid, action in snapshot['completion_actions'].items():
             if action != 'unchanged':
                 before = task_data(row(db, 'tasks', tid))
-                db.execute('UPDATE tasks SET status=?,version=version+1,updated_at=? WHERE id=?', (action, now(), tid))
+                timestamp = now()
+                dates = progress_times(before, action, timestamp)
+                db.execute('UPDATE tasks SET status=?,version=version+1,updated_at=?,started_at=?,completed_at=? WHERE id=?',
+                           (action, timestamp, dates['started_at'], dates['completed_at'], tid))
                 after = task_data(row(db, 'tasks', tid))
                 db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), tid, dump(before), dump(after), '승인된 답장 발송 완료', now()))
         notify(db, 'reply.sent', wf['mail_id'], f"delivery:{delivery['id']}:sent", workflow_id=wf['id'], delivery_id=delivery['id'])

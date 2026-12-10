@@ -47,6 +47,24 @@ def initialize():
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connection() as db:
         db.executescript(Path(__file__).with_name('schema.sql').read_text())
+    with connection(True) as db:
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=2').fetchone():
+            db.execute('ALTER TABLE tasks ADD COLUMN started_at TEXT')
+            db.execute('ALTER TABLE tasks ADD COLUMN completed_at TEXT')
+            # Recover existing completion times from history, or last update as fallback.
+            db.execute("""UPDATE tasks SET completed_at=COALESCE(
+                (SELECT MAX(created_at) FROM task_changes WHERE task_id=tasks.id
+                 AND json_extract(after_json,'$.status')='done'
+                 AND json_extract(before_json,'$.status')!='done'), updated_at)
+                WHERE status='done'""")
+            db.execute("""UPDATE tasks SET started_at=(
+                SELECT MIN(created_at) FROM task_changes WHERE task_id=tasks.id
+                AND json_extract(after_json,'$.status') IN ('in_progress','waiting'))""")
+            db.execute('CREATE TABLE task_notes (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), content TEXT NOT NULL, created_at TEXT NOT NULL)')
+            db.execute('CREATE INDEX task_notes_task ON task_notes(task_id,created_at)')
+            db.execute('CREATE INDEX task_changes_task ON task_changes(task_id,created_at)')
+            db.execute('INSERT INTO schema_version VALUES(2)')
+
 
 
 def enqueue(db, kind, entity_id, payload):

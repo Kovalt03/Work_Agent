@@ -203,3 +203,9 @@ data: {"notification_id":"184","mail_id":"10000000-0000-4000-8000-000000000001",
 ## v0.2 질문과 답장 API 확장
 
 [질문과 답장 처리 명세](08-reply-workflow.md)의 Agent API 2개, 사용자 답변·초안·승인·발송 API, 회신 헤더 필드 및 SSE 이벤트를 이 명세의 일부로 적용한다. 기존 analyze 계약은 유지한다. ingest의 선택 필드 message_id, in_reply_to, references, reply_to는 누락값을 null/빈 배열로 정규화한 뒤 payload_hash에 포함한다. 기존 데이터의 해시 호환성은 migration에서 처리한다.
+
+## 구현된 업무 진행 API 확장
+
+현재 MVP의 GET /api/tasks 항목은 started_at과 completed_at(nullable datetime)을 추가로 반환한다. PATCH /api/tasks/{id}의 status 변경과 승인 발송 결과에 따라 서버에서 시각을 관리하며 사용자가 직접 설정할 수 없다. 동일 상태만 다시 지정하면 변경 없이 기존 업무를 반환한다.
+
+POST /api/tasks/{id}/notes 입력은 {"content":"원인 파악 완료, 담당자 회신 대기 중"}이며 응답은 201 {id, task_id, kind:"note", content, created_at}이다. 앞뒤 공백을 제거하며 1~5,000자만 허용한다. 존재하지 않는 업무는 404다. 이력 조회는 기존 before_json/after_json을 유지하면서 kind:"change", 파싱된 before/after를 추가하고, 메모 항목과 함께 created_at 내림차순으로 제공한다.

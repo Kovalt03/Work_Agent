@@ -156,3 +156,7 @@ notifications에는 workflow_id, draft_id, delivery_id nullable FK를 추가하�
 5. 발송 접수 확인 시 delivery 상태·승인된 업무 상태 전이·task_changes·발송 알림을 함께 저장한다. 외부 SMTP 접수 자체는 DB 트랜잭션과 원자적으로 묶을 수 없으므로 불확실한 결과는 send_unknown으로 분리한다.
 
 발송이 대기·진행·미확정 상태인 업무의 수정 제한은 workflow 관계를 확인하여 서버에서 강제한다. send_failed는 확실한 미전송으로, 편집이 필요하면 workflow를 취소하고 새 workflow에서 다시 승인한다. 기존 approval과 delivery를 새 본문으로 수정하지 않는다.
+
+## 구현된 업무 진행 데이터 version 2
+
+실제 DB는 `back/db.py`의 version 2 migration에서 tasks.started_at과 tasks.completed_at(nullable UTC TEXT)을 추가한다. task_notes는 id TEXT PK, task_id TEXT NOT NULL FK tasks, content TEXT NOT NULL, created_at TEXT NOT NULL로 구성한다. 상태 변경은 기존 task_changes의 before_json/after_json에 두 시각을 포함하여 기록한다. 메모와 변경 이력은 task_id·created_at 인덱스로 조회한다.

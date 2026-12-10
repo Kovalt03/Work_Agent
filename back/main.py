@@ -8,8 +8,8 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from . import config, service
-from .db import connection, dump, enqueue, history, initialize, now
-from .models import Mail, TaskPatch, AnswerRequest, DraftPatch, Approval, Version
+from .db import connection, dump, enqueue, history, initialize, now, uid
+from .models import Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -131,7 +131,22 @@ def task_update(tid: str, patch: TaskPatch):
 def task_history(tid: str):
     with connection() as db:
         service.row(db, 'tasks', tid)
-        return {'items': [dict(r) for r in db.execute('SELECT * FROM task_changes WHERE task_id=? ORDER BY created_at DESC', (tid,))]}
+
+        changes = [{**dict(r), 'kind': 'change', 'before': json.loads(r['before_json']),
+                    'after': json.loads(r['after_json'])}
+                   for r in db.execute('SELECT * FROM task_changes WHERE task_id=?', (tid,))]
+        notes = [{**dict(r), 'kind': 'note'} for r in
+                 db.execute('SELECT * FROM task_notes WHERE task_id=?', (tid,))]
+        return {'items': sorted(changes + notes, key=lambda r: (r['created_at'], r['id']), reverse=True)}
+
+
+@app.post('/api/tasks/{tid}/notes', status_code=201)
+def task_note(tid: str, request: TaskNote):
+    with connection(True) as db:
+        service.row(db, 'tasks', tid)
+        note = {'id': uid(), 'task_id': tid, 'content': request.content, 'created_at': now()}
+        db.execute('INSERT INTO task_notes VALUES(?,?,?,?)', tuple(note.values()))
+        return {**note, 'kind': 'note'}
 
 
 @app.get('/api/reply-workflows')

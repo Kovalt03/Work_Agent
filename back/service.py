@@ -97,6 +97,17 @@ def task_locked(db, task_id):
     return any(task_id in [item['task_id'] for item in json.loads(w['items'])] for w in workflows)
 
 
+def progress_times(task, status, timestamp):
+    """Apply identical timestamp rules to manual and approved-reply transitions."""
+    started_at = task.get('started_at')
+    if status in ('in_progress', 'waiting') and not started_at:
+        started_at = timestamp
+    completed_at = task.get('completed_at') if status == 'done' else None
+    if status == 'done' and task['status'] != 'done':
+        completed_at = timestamp
+    return {'started_at': started_at, 'completed_at': completed_at}
+
+
 def update_task(task_id, patch):
     changes = patch.model_dump(mode='json', exclude_unset=True)
     with connection(True) as db:
@@ -110,8 +121,13 @@ def update_task(task_id, patch):
             fail(422, 'INVALID_CHANGE', '변경할 값을 입력해 주세요.')
         if 'priority' in changes and not (reason and reason.strip()):
             fail(422, 'REASON_REQUIRED', '우선순위 변경 사유가 필요합니다.')
+        if all(task[k] == v for k, v in changes.items()):
+            return task_data(task)
         before = task_data(task)
-        changes.update(version=task['version'] + 1, updated_at=now())
+        timestamp = now()
+        if 'status' in changes:
+            changes.update(progress_times(task, changes['status'], timestamp))
+        changes.update(version=task['version'] + 1, updated_at=timestamp)
         db.execute('UPDATE tasks SET ' + ','.join(f'{k}=?' for k in changes) + ' WHERE id=?', (*changes.values(), task_id))
         after = task_data(row(db, 'tasks', task_id))
         db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), task_id, dump(before), dump(after), reason, now()))

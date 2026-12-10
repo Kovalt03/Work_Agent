@@ -136,3 +136,15 @@ class Approval(Strict):
 
 class Version(Strict):
     expected_version: int
+
+
+class TaskNote(Strict):
+    content: str = Field(min_length=1, max_length=5000)
+
+    @field_validator('content')
+    @classmethod
+    def not_blank(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError('진행 메모를 입력해 주세요.')
+        return value

@@ -17,6 +17,8 @@ def main():
         sys.exit('Install first: python3 -m venv .venv; .venv/bin/python -m pip install -r requirements.txt; npm ci --prefix front')
     for port in (8000, 8001, 5173):
         with socket.socket() as sock:
+            # Allow a clean restart while recently closed connections are in TIME_WAIT.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind(('127.0.0.1', port))
             except OSError:

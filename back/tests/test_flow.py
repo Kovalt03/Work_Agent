@@ -221,3 +221,75 @@ def test_expired_send_lease_becomes_unknown_without_second_send(client, mail):
     drain()
     assert client.get('/api/deliveries').json()['items'][0]['status'] == 'send_unknown'
     assert mock.outbox()['items'] == []
+
+
+def test_task_progress_completion_reopen_and_notes(client, mail):
+    ingest(client, {**mail, 'body': '결제 장애를 복구해 주세요.'})
+    drain()
+    task = client.get('/api/tasks').json()['items'][0]
+    path = '/api/tasks/' + task['id']
+    assert task['started_at'] is None and task['completed_at'] is None
+    task = client.patch(path, json={'expected_version': task['version'], 'status': 'in_progress'}).json()
+    started = task['started_at']
+    assert started and task['completed_at'] is None
+    note = client.post(path+'/notes', json={'content': '  원인 확인 완료. 배포 승인을 기다립니다.  '})
+    assert note.status_code == 201
+    assert note.json()['content'] == '원인 확인 완료. 배포 승인을 기다립니다.'
+    assert client.post(path+'/notes',json={'content':'   '}).status_code == 422
+    task = client.patch(path,json={'expected_version':task['version'],'status':'waiting'}).json()
+    assert task['started_at'] == started
+    task = client.patch(path,json={'expected_version':task['version'],'status':'done'}).json()
+    finished = task['completed_at']
+    assert finished and task['started_at'] == started
+    # Repeating the same status cannot move the completion timestamp or create history.
+    again = client.patch(path,json={'expected_version':task['version'],'status':'done'}).json()
+    assert again['completed_at'] == finished and again['version'] == task['version']
+    task = client.patch(path,json={'expected_version':task['version'],'status':'in_progress'}).json()
+    assert task['completed_at'] is None and task['started_at'] == started
+    history = client.get(path+'/history').json()['items']
+    assert len(history) == 5
+    assert any(h['kind']=='note' and h['content']==note.json()['content'] for h in history)
+    completed = next(h for h in history if h['kind']=='change' and h['after']['status']=='done')
+    assert completed['after']['completed_at'] == finished
+    initialize()
+    assert len(client.get(path+'/history').json()['items']) == 5
+
+
+def test_note_preserves_approval_and_automatic_completion_timestamp(client, mail):
+    w = ready_draft(client, mail)
+    task = client.get('/api/tasks').json()['items'][0]
+    assert client.post('/api/tasks/'+task['id']+'/notes',json={'content':'일정 확인하고 승인 예정'}).status_code == 201
+    after = client.get('/api/reply-workflows/'+w['id']).json()
+    assert after['status'] == 'draft_ready' and after['version'] == w['version']
+    assert client.get('/api/tasks').json()['items'][0]['version'] == task['version']
+    r=client.post(f"/api/reply-drafts/{w['current_draft']['id']}/approve-and-send",json=approval(w),headers={'Idempotency-Key':'with-note'})
+    assert r.status_code == 202
+    drain()
+    tasks=client.get('/api/tasks').json()['items']
+    assert all(t['completed_at'] and t['status']=='done' for t in tasks)
+    history=client.get('/api/tasks/'+task['id']+'/history').json()['items']
+    assert any(h.get('reason')=='승인된 답장 발송 완료' and h['after']['completed_at'] for h in history)
+
+
+def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
+    import sqlite3
+    from back.db import dump
+    db_path=tmp_path/'v1.db'
+    monkeypatch.setattr(config,'DB_PATH',db_path)
+    with sqlite3.connect(db_path) as db:
+        db.executescript((Path(__file__).parents[1]/'schema.sql').read_text())
+        db.execute("INSERT INTO mails(id,source,external_mail_id,payload,payload_hash,created_at) VALUES('m','test','m','{}','h','2026-12-01T00:00:00Z')")
+        db.execute("INSERT INTO jobs(id,kind,entity_id,payload,available_at,created_at) VALUES('j','analyze','m','{}',0,'2026-12-01T00:00:00Z')")
+        db.execute("INSERT INTO analysis_runs(id,job_id,mail_id,status,created_at) VALUES('r','j','m','succeeded','2026-12-01T00:00:00Z')")
+        db.execute("""INSERT INTO tasks(id,mail_id,run_id,item_index,content,priority,status,needs_review,extraction,priority_result,created_at,updated_at)
+            VALUES('t','m','r',0,'기존 업무','P2','done',0,'{}','{}','2026-12-01T00:00:00Z','2026-12-03T00:00:00Z')""")
+        db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)',('c1','t',dump({'status':'todo'}),dump({'status':'in_progress'}),None,'2026-12-01T01:00:00Z'))
+        db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)',('c2','t',dump({'status':'in_progress'}),dump({'status':'done'}),None,'2026-12-02T00:00:00Z'))
+    initialize(); initialize()
+    with connection() as db:
+        task=dict(db.execute('SELECT * FROM tasks').fetchone())
+        assert task['content']=='기존 업무' and task['status']=='done'
+        assert task['started_at']=='2026-12-01T01:00:00Z'
+        assert task['completed_at']=='2026-12-02T00:00:00Z'
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==2
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
