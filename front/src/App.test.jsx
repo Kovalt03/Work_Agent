@@ -7,6 +7,7 @@ import App from './App';
 
 let workflow;
 let requests;
+let notifications;
 const task = {id:'t1',mail_id:'m1',content:'일정 문의 답장',priority:'P2',status:'todo',version:1,
   due_at:null,extraction:{work_category:'정보',estimated_duration:2,evidence:[]},priority_result:{quick_win:true,human_readable_reason:'간단한 답장 업무'}};
 const mail = {id:'m1',subject:'일정 문의',body:'일정을 알려주세요',sender:{name:'김담당',email:'sender@example.com'},analysis_status:'succeeded'};
@@ -15,6 +16,7 @@ beforeEach(() => {
   workflow = {id:'w1',mail_id:'m1',version:2,status:'draft_ready',subject:'일정 문의',items:[{task_id:'t1',reply_mode:'reply_only'}],questions:[],answers:{},
     current_draft:{id:'d1',version:1,to:['sender@example.com'],cc:[],subject:'Re: 일정 문의',body:'화요일 오후 2시 가능합니다.',covered_task_ids:['t1'],task_versions:{t1:1}}};
   requests=[];
+  notifications=[];
   vi.stubGlobal('EventSource',class {addEventListener(){} close(){}});
   vi.stubGlobal('fetch',vi.fn(async (url,options={})=>{
     const path=url.replace('/api','');
@@ -25,7 +27,9 @@ beforeEach(() => {
     else if(path==='/mails')data={items:[mail]};
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
     else if(path==='/deliveries')data={items:[]};
-    else if(path==='/notifications')data={items:[],unread_count:0};
+    else if(path==='/notifications')data={items:notifications,unread_count:notifications.filter(n=>!n.read_at).length};
+    else if(path==='/notifications/read-all'){notifications=notifications.map(n=>({...n,read_at:'2026-12-11T00:00:00Z'}));data={updated:notifications.length};}
+    else if(path==='/notifications/read'){notifications=notifications.filter(n=>!n.read_at);data={deleted:1};}
     else if(path==='/reply-drafts/d1'&&options.method==='PATCH'){
       workflow.current_draft={...workflow.current_draft,...body,version:2};
       workflow.version=3;
@@ -79,4 +83,18 @@ test('editing invalidates confirmation until saved, and approval uses the saved 
   await waitFor(()=>expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(true));
   expect(requests.find(r=>r.path.endsWith('approve-and-send')).body.expected_draft_version).toBe(2);
   expect(workflow.current_draft.body).toBe('오후 3시로 변경합니다.');
+});
+
+
+test('bulk actions read and delete notifications without opening individual items', async()=>{
+  notifications=[{id:1,type:'mail.received',mail_id:'m1',payload:{},created_at:'2026-12-11T00:00:00Z',read_at:null}];
+  const user=userEvent.setup(); render(<App/>);
+  await screen.findByText('일정 문의 답장');
+  await user.click(screen.getByRole('button',{name:'알림 열기'}));
+  await user.click(screen.getByRole('button',{name:'모두 읽음'}));
+  await screen.findByText('알림 · 읽지 않음 0');
+  await user.click(screen.getByRole('button',{name:'읽은 알림 삭제'}));
+  await screen.findByText('새로운 알림이 없어요');
+  expect(requests.some(r=>r.path==='/notifications/read-all'&&r.method==='POST')).toBe(true);
+  expect(requests.some(r=>r.path==='/notifications/read'&&r.method==='DELETE')).toBe(true);
 });

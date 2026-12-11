@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from . import config, service
+from . import config, service, push
 from .db import connection, dump, enqueue, history, initialize, now, uid
 from .models import Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
@@ -17,7 +17,12 @@ from .worker import run_worker
 async def lifespan(app):
     initialize()
     worker = asyncio.create_task(run_worker()) if config.WORKER_ENABLED else None
+    push_worker = asyncio.create_task(push.run()) if config.WORKER_ENABLED else None
     yield
+    if push_worker:
+        push_worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await push_worker
     if worker:
         worker.cancel()
         with suppress(asyncio.CancelledError):
@@ -33,7 +38,7 @@ async def local_security(request: Request, call_next):
     origin = request.headers.get('origin')
     if origin and origin not in ('http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://localhost:8000'):
         return JSONResponse({'error': {'code': 'ORIGIN_REJECTED', 'message': '허용되지 않은 출처입니다.'}}, 403)
-    if request.method in ('POST', 'PUT', 'PATCH'):
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
         # Consume at most 2 MiB even for chunked requests.
         total = bytearray()
         async for chunk in request.stream():
@@ -214,9 +219,49 @@ def deliveries():
 @app.get('/api/notifications')
 def notifications():
     with connection() as db:
-        rows = db.execute('SELECT * FROM notifications ORDER BY id DESC LIMIT 100').fetchall()
+        rows = db.execute('SELECT * FROM notifications WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 100').fetchall()
         return {'items': [{**dict(n), 'payload': json.loads(n['payload'])} for n in rows],
-                'unread_count': db.execute('SELECT COUNT(*) FROM notifications WHERE read_at IS NULL').fetchone()[0]}
+                'unread_count': db.execute('SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL').fetchone()[0]}
+
+
+@app.post('/api/notifications/read-all')
+def read_all_notifications():
+    with connection(True) as db:
+        count = db.execute('UPDATE notifications SET read_at=? WHERE read_at IS NULL AND deleted_at IS NULL', (now(),)).rowcount
+    return {'updated': count}
+
+
+@app.delete('/api/notifications/read')
+def delete_read_notifications():
+    with connection(True) as db:
+        count = db.execute('UPDATE notifications SET deleted_at=? WHERE read_at IS NOT NULL AND deleted_at IS NULL', (now(),)).rowcount
+    return {'deleted': count}
+
+
+@app.get('/api/push/key')
+def push_key():
+    return {'public_key': push.keys()['public']}
+
+
+@app.post('/api/push/subscriptions')
+def subscribe(subscription: dict):
+    try:
+        value = push.validate_subscription(subscription)
+    except (ValueError, TypeError, AttributeError):
+        service.fail(422, 'INVALID_SUBSCRIPTION', '올바른 브라우저 푸시 구독이 필요합니다.')
+    push.keys()
+    with connection(True) as db:
+        cursor = db.execute('SELECT COALESCE(MAX(id),0) FROM notifications').fetchone()[0]
+        db.execute('INSERT INTO push_subscriptions(endpoint,subscription,cursor) VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription',
+                   (value['endpoint'], dump(value), cursor))
+    return {'subscribed': True}
+
+
+@app.delete('/api/push/subscriptions')
+def unsubscribe(subscription: dict):
+    with connection(True) as db:
+        db.execute('DELETE FROM push_subscriptions WHERE endpoint=?', (subscription.get('endpoint', ''),))
+    return {'subscribed': False}
 
 
 @app.patch('/api/notifications/{nid}')

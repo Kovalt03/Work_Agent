@@ -70,3 +70,17 @@ npm run build --prefix front
 - [Frontend](front/README.md)
 
 기존 Agent는 `AGENT_BASE_URL`과 `AGENT_TOKEN`으로 연결합니다. analyze·질문 판단·초안 생성 계약을 확인하고, 실제 발송 서비스는 목업 전용 `MAIL_SEND_BASE_URL`과 `/mock/send`를 실제 서비스 어댑터로 교체해야 합니다. 기존 루트 `server.py`와 `static/`은 [이전 데모](docs/legacy-demo.md)로 보존했습니다.
+
+## 브라우저 알림
+
+알림 창의 **모두 읽음**은 화면에 보이지 않는 알림까지 읽음 처리합니다. **읽은 알림 삭제**는 읽은 항목만 목록에서 제거하며 새 미확인 알림은 유지합니다. 중복 이벤트 방지를 위한 내부 기록은 남습니다.
+
+**이 브라우저 푸시 켜기**를 누르면 알림 권한을 요청합니다. 지원 브라우저의 HTTPS 또는 localhost에서 사용할 수 있습니다. 앱 탭을 닫아도 서비스 워커가 푸시를 표시하며, 알림을 누르면 앱의 알림 창이 열립니다. 브라우저 완전 종료·OS 절전·알림 차단 상태에서는 수신이 지연되거나 제한될 수 있습니다. 서버와 작업자는 계속 실행되어야 합니다. 이 MVP의 localhost 접근 제한은 유지됩니다.
+
+서버는 처음 구독할 때 `data/webpush-keys.json`에 설치별 VAPID 키를 생성합니다(권한 0600, Git 제외). 파일을 안전하게 유지·백업하세요. 키를 삭제하거나 서버를 옮겨 키가 바뀌면 브라우저 푸시를 껐다가 다시 켜서 구독해야 합니다. `WEB_PUSH_CONTACT`에 운영자 연락처(`mailto:실제주소`)를 지정하세요. 로컬 기본값은 `mailto:orbit@example.com`입니다.
+
+외부 HTTPS 접근은 Chrome/Edge의 `fcm.googleapis.com`, Firefox의 `updates.push.services.mozilla.com`, Safari의 `web.push.apple.com`이 필요합니다. 구독 주소는 이 호스트들만 허용합니다. 실제 브라우저·버전이 다른 공급자 주소를 사용한다면 검증 후 허용 목록을 확장해야 합니다. 새 구독에는 과거 알림을 보내지 않습니다. 읽음·삭제된 알림은 전송 대기 중이면 건너뜁니다. 이미 기기로 전달된 알림을 원격 삭제하지는 않습니다.
+
+발송 실패는 SQLite에 유지하여 최대 1시간 간격으로 재시도하고, 만료된 구독(404/410)은 삭제합니다. 앱이 열려 있어야만 동작하는 타이머 방식이 아닙니다. 잠금 화면의 정보 노출을 줄이기 위해 푸시 본문에는 메일 내용 대신 일반 안내만 표시합니다. 재시작 경계에서 중복 전달될 수 있어 브라우저 알림 tag에 알림 ID를 사용합니다.
+
+검증: `python -m pytest back/tests -q`, `npm test --prefix front`, `npm run build --prefix front`. 실제 기기 검증은 브라우저에서 푸시를 켠 뒤 탭을 닫고 새 샘플 메일을 API로 수신시켜 OS 알림과 클릭 시 앱 열림을 확인합니다. 자동 테스트는 암호화·VAPID 서명까지 실행하되 외부 푸시 전송은 모의 처리합니다.

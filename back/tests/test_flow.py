@@ -291,5 +291,5 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==2
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==3
         assert not db.execute('PRAGMA foreign_key_check').fetchall()

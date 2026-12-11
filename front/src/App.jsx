@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
+import PushSettings from './PushSettings';
 import { TaskCard, TaskStatusSummary, TaskActivity, matchesTask } from './TaskProgress';
 
 const labels = { todo:'할 일', in_progress:'진행 중', waiting:'회신 대기', done:'완료', cancelled:'제외', queued:'분석 대기', running:'분석 중', succeeded:'분석 완료', failed:'분석 실패', planning:'답장 준비 중', waiting_user:'답변 필요', generating:'초안 생성 중', draft_ready:'승인 대기', queued_send:'발송 대기', sending:'발송 중', sent:'발송 완료', generation_failed:'생성 실패', send_unknown:'발송 확인 필요' };
@@ -21,7 +22,7 @@ export default function App() {
   const [filter, setFilter] = useState('open');
   const [selected, setSelected] = useState(null);
   const [composer, setComposer] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(new URLSearchParams(window.location.search).has('notifications'));
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
     try {
@@ -39,6 +40,11 @@ export default function App() {
     return () => { stream.close(); clearInterval(timer); };
   }, [refresh]);
   useEffect(() => { if (toast) { const id = setTimeout(() => setToast(''), 4000); return () => clearTimeout(id); } }, [toast]);
+  useEffect(() => {
+    const receive = event => { if (event.data?.type === 'open-notifications') { setNotificationsOpen(true); refresh(); } };
+    navigator.serviceWorker?.addEventListener('message', receive);
+    return () => navigator.serviceWorker?.removeEventListener('message', receive);
+  }, [refresh]);
   const act = async (fn, message) => {
     setBusy(true);
     setError('');
@@ -101,7 +107,7 @@ export default function App() {
     {task && <Modal title="업무 상세" onClose={() => setSelected(null)}><TaskDetail task={task} data={data} act={act} busy={busy} onWorkflow={id => setSelected({kind:'workflow',id})} onMail={id => setSelected({kind:'mail',id})}/></Modal>}
     {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
     {workflow && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={data} act={act} busy={busy}/></Modal>}
-    {notificationsOpen && <Modal title={`알림 · 읽지 않음 ${data.unread}`} onClose={() => setNotificationsOpen(false)}><div className="notification-list">{data.notifications.map(n => <button key={n.id} className={n.read_at ? 'read' : ''} onClick={() => act(async () => {await api(`/notifications/${n.id}`,{method:'PATCH',body:{read:true}});setNotificationsOpen(false);setSelected({kind:n.payload.workflow_id ? 'workflow':'mail',id:n.payload.workflow_id || n.mail_id});})}><span className="small-icon"><Bell size={17}/></span><div><strong>{eventNames[n.type] || n.type}</strong><p>{fmt(n.created_at)}</p></div>{!n.read_at && <i/>}</button>)}{!data.notifications.length && <Empty title="새로운 알림이 없어요" description="수신과 분석, 초안 생성 결과를 알려드릴게요."/>}</div></Modal>}
+    {notificationsOpen && <Modal title={`알림 · 읽지 않음 ${data.unread}`} onClose={() => setNotificationsOpen(false)}><PushSettings/><div className="notification-actions"><button className="secondary" disabled={busy || !data.unread} onClick={() => act(() => api('/notifications/read-all', {method:'POST'}), '모든 알림을 읽음 처리했습니다.')}>모두 읽음</button><button className="secondary" disabled={busy} onClick={() => act(() => api('/notifications/read', {method:'DELETE'}), '읽은 알림을 삭제했습니다.')}>읽은 알림 삭제</button></div><div className="notification-list">{data.notifications.map(n => <button key={n.id} className={n.read_at ? 'read' : ''} onClick={() => act(async () => {await api(`/notifications/${n.id}`,{method:'PATCH',body:{read:true}});setNotificationsOpen(false);setSelected({kind:n.payload.workflow_id ? 'workflow':'mail',id:n.payload.workflow_id || n.mail_id});})}><span className="small-icon"><Bell size={17}/></span><div><strong>{eventNames[n.type] || n.type}</strong><p>{fmt(n.created_at)}</p></div>{!n.read_at && <i/>}</button>)}{!data.notifications.length && <Empty title="새로운 알림이 없어요" description="수신과 분석, 초안 생성 결과를 알려드릴게요."/>}</div></Modal>}
   </div>;
 }
 

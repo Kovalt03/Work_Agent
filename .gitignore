@@ -27,3 +27,6 @@ coverage/
 .DS_Store
 *.log
 *.pid
+
+# Per-installation Web Push private key
+/data/webpush-keys.json

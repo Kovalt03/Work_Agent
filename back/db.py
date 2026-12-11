@@ -66,6 +66,12 @@ def initialize():
             db.execute('INSERT INTO schema_version VALUES(2)')
 
 
+    with connection(True) as db:
+        columns = {r['name'] for r in db.execute('PRAGMA table_info(notifications)')}
+        if 'deleted_at' not in columns:
+            db.execute('ALTER TABLE notifications ADD COLUMN deleted_at TEXT')
+        db.execute('INSERT OR IGNORE INTO schema_version VALUES(3)')
+
 
 def enqueue(db, kind, entity_id, payload):
     job_id = uid()
