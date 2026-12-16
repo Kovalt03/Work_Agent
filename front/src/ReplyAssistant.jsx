@@ -1,3 +1,4 @@
+import SearchField from './SearchField';
 import React,{useEffect,useRef,useState} from 'react';
 import {Inbox, Sparkles} from 'lucide-react';
 import {api} from './api';
@@ -53,8 +54,8 @@ export function ReplyAssistant({data, replies, selectedId, select, renderEditor,
   return <div className="reply-grid">
     <section className="reply-inbox" aria-label="답장할 메일">
       <h2>답장할 메일 · {results.length}</h2>
-      <input type="search" aria-label="답장 검색" placeholder="제목, 보낸 사람 검색" value={search}
-        onChange={e=>{setSearch(e.target.value);select(null);}}/>
+      <SearchField label="답장 검색" placeholder="제목, 보낸 사람 검색" value={search}
+        onChange={value=>{setSearch(value);select(null);}}/>
       <select aria-label="답장 상태" value={status} onChange={e=>{setStatus(e.target.value);select(null);}}>
         <option value="">모든 상태</option>
         {Object.entries(states).map(([id,label])=><option key={id} value={id}>{label}</option>)}
@@ -70,7 +71,7 @@ export function ReplyAssistant({data, replies, selectedId, select, renderEditor,
         <small>{mail.received_at && new Date(mail.received_at).toLocaleString('ko-KR')}</small>
         {tasks.length>0 && <details open className="reply-requests">
           <summary>관련 업무 · {tasks.length}</summary>
-          {tasks.map(t=><p key={t.id}><b>{t.priority}</b> {t.content}</p>)}
+          {tasks.map(t=><p key={t.id}><span className={'priority '+t.priority}>{t.priority}</span> {t.content}</p>)}
         </details>}
         <pre className="mail-body">{mail.body}</pre>
       </section>

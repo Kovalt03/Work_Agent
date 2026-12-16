@@ -11,7 +11,7 @@ const shortcuts=[
   ['reply','답장 필요','연결된 답장의 입력, 검토 또는 오류 확인이 필요한 업무'],
 ];
 const groups=[
-  ['마감',[['soon','내일부터 7일'],['undated','마감일 없음']]],
+  ['마감',[['soon','내일부터 7일'],['undated','마감 미정']]],
   ['상태',Object.entries(taskStatuses)],
   ['우선순위',['P0','P1','P2','P3'].map(p=>[p,p])],
   ['등록 경로',[['mail','메일 기반'],['manual','직접 등록']]],

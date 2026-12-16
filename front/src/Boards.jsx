@@ -1,5 +1,6 @@
+import SearchField from './SearchField';
 import React, {useState} from 'react';
-import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Search, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
+import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
 
 export function period(board) {
   return board.start_date ? `${board.start_date} ~ ${board.end_date}` : '일정 미지정';
@@ -150,9 +151,8 @@ export function Backlog({boards,tasks,renderDetail}) {
         <h2>{board?.name||'전체 보드'} <b>완료 {rows.length}건</b></h2>
         {board && <p>{archiveDate(board.closed_at)} 종료{board.description && ' · '+board.description}</p>}
         <div className="archive-tools">
-          <label className="search"><Search size={17}/><input type="search" aria-label="백로그 검색"
-            placeholder="제목, 내용, 보드, 태그 검색" value={search}
-            onChange={e=>{setSearch(e.target.value);open(null);}}/></label>
+          <SearchField label="백로그 검색" placeholder="제목, 내용, 보드, 태그 검색" value={search}
+            onChange={value=>{setSearch(value);open(null);}}/>
           <label className="archive-sort"><ArrowUpDown size={15}/>
             <select aria-label="완료 업무 정렬" value={order} onChange={e=>sort(e.target.value)}>
               <option value="recent">최근 완료순</option><option value="old">오래된 순</option>

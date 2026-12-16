@@ -1,7 +1,7 @@
 import React from 'react';
 
 export const sortOptions = [
-  ['priority', '우선순위 높은 순'], ['due', '마감일 가까운 순'],
+  ['priority', '우선순위 높은 순'], ['due', '마감 임박순'],
   ['received-desc', '메일 도착 최신순'], ['received-asc', '메일 도착 오래된 순'],
   ['completed', '완료 최신순'],
 ];

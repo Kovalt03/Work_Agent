@@ -1,21 +1,28 @@
 import React,{useEffect,useState} from 'react';
-import {Plus,MessageCircle,Mail,GripVertical,ChevronUp,ChevronDown} from 'lucide-react';
+import {CalendarDays,CalendarClock,Folder,Hash,Plus,MessageCircle,Mail,GripVertical,ChevronUp,ChevronDown} from 'lucide-react';
 import {taskStatuses} from './TaskProgress';
 export default function TaskBoard({active,...props}) {
   return <Kanban {...props} activeId={active?.id}/>;
 }
 
-const lanes = [
-  ['todo', 'To Do'],
-  ['in_progress', 'In Progress'],
-  ['done', 'Done'],
-];
+const lanes = ['todo','in_progress','done'].map(id=>[id,taskStatuses[id]]);
+
+function Deadline({task}) {
+  const {overdue,today,imminent}=task.flags||{};
+  const due=task.due_at && new Date(task.due_at);
+  const Icon=imminent||overdue?CalendarClock:CalendarDays;
+  const label=!due?'마감 미정':overdue?'기한 초과':today?
+    '오늘 '+due.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false}):
+    due.toLocaleDateString('ko-KR',{month:'short',day:'numeric',year:due.getFullYear()===new Date().getFullYear()?undefined:'numeric'});
+  return <small className={'card-due '+(overdue||imminent?'late':today?'due-today':'')}
+    title={due?due.toLocaleString('ko-KR'):undefined}><Icon size={14}/>{label}</small>;
+}
 
 export function laneFor(task) {
   return task.status === 'waiting' ? 'in_progress' : task.status;
 }
 
-export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, onArrange, ordered=true, add}) {
+export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, onMove, onPriority, onArrange, ordered=true, add}) {
   const [dragged, setDragged] = useState(null);
   const [target, setTarget] = useState(null);
   const excluded = tasks.filter(task => task.status === 'cancelled');
@@ -121,12 +128,16 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, on
         </span>
         <strong>{task.content}</strong>
         {!!task.labels?.length && <span className="orbit-meta">{task.labels.map(label =>
-          <span key={label.id} className={'classification-chip '+label.kind}>#{label.name}</span>)}</span>}
+          <span key={label.id} className={'classification-chip '+label.kind}>{label.kind==='project'?<Folder size={12}/>:<Hash size={12}/>}{label.name}</span>)}</span>}
       </button>
       <footer>
-        <small className={task.flags?.overdue?'late':task.flags?.today?'due-today':''} title={task.due_at?new Date(task.due_at).toLocaleString('ko-KR'):undefined}>{task.flags?.overdue?'기한 초과':task.flags?.today?'오늘 '+new Date(task.due_at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false}):task.due_at ? new Date(task.due_at).toLocaleDateString('ko-KR') : '마감 없음'}</small>
-        {!!task.comments?.length && <small><MessageCircle size={13}/> {task.comments.length}</small>}
-        {task.mail_id && <Mail size={14}/>}
+        <Deadline task={task}/>
+        <div className="card-links">
+          {!!task.comments?.length && <button type="button" aria-label={task.content+' 댓글 '+task.comments.length+'개 보기'}
+            title="댓글 보기" onClick={()=>onComments(task.id)}><MessageCircle size={15}/>{task.comments.length}</button>}
+          {task.mail_id && <button type="button" aria-label={task.content+' 원본 메일 보기'} title="원본 메일 보기"
+            onClick={()=>onMail(task.mail_id)}><Mail size={15}/></button>}
+        </div>
         <select data-state={task.status} aria-label={task.content+' 상태 변경'} disabled={!movable} value={task.status}
           onChange={event => onMove(task, event.target.value)}>
           {Object.entries(taskStatuses).map(([value,name]) => <option key={value} value={value}>{name}</option>)}

@@ -12,9 +12,9 @@ const tasks = ['todo','in_progress','waiting','done','cancelled'].map(status =>
 test('board keeps completed tasks, groups waiting tasks and omits exclusions', () => {
   render(<Kanban tasks={tasks.filter(t => matchesTask(t,'board',''))} canMove={()=>true}/>);
   const lane = name => within(screen.getByRole('region',{name}));
-  expect(lane('To Do').getAllByRole('button')).toHaveLength(1);
-  expect(lane('In Progress').getAllByRole('button')).toHaveLength(2);
-  expect(lane('Done').getByText('업무 done')).toBeTruthy();
+  expect(lane('할 일').getAllByRole('button')).toHaveLength(1);
+  expect(lane('진행 중').getAllByRole('button')).toHaveLength(2);
+  expect(lane('완료').getByText('업무 done')).toBeTruthy();
   expect(screen.queryByText('업무 cancelled')).toBeNull();
 });
 
@@ -23,7 +23,7 @@ test('drag and status menu request moves and locked cards stay disabled', () => 
   render(<Kanban tasks={tasks} canMove={t=>t.status!=='waiting'} onMove={move}/>);
   const dataTransfer = {setData:vi.fn()};
   fireEvent.dragStart(screen.getByText('업무 todo').closest('article'),{dataTransfer});
-  fireEvent.drop(screen.getByRole('region',{name:'In Progress'}),{dataTransfer});
+  fireEvent.drop(screen.getByRole('region',{name:'진행 중'}),{dataTransfer});
   expect(move).toHaveBeenCalledWith(tasks[0],'in_progress');
   fireEvent.change(screen.getByLabelText('업무 done 상태 변경'),{target:{value:'todo'}});
   expect(move).toHaveBeenCalledWith(tasks[3],'todo');
@@ -41,14 +41,14 @@ test('same lane changes priority only, including empty levels, while crossing la
     fireEvent.dragOver(target,{dataTransfer});
     fireEvent.drop(target,{dataTransfer});
   }
-  const todo = within(screen.getByRole('region',{name:'To Do'}));
+  const todo = within(screen.getByRole('region',{name:'할 일'}));
   drop(todo.getByText('P0'));
   expect(priority).toHaveBeenCalledWith(tasks[0],'P0');
   drop(screen.getByText('다른 업무'));
   expect(priority).toHaveBeenCalledWith(tasks[0],'P3','second','before');
   drop(source);
   expect(move).not.toHaveBeenCalled();
-  drop(within(screen.getByRole('region',{name:'Done'})).getByText('P0'));
+  drop(within(screen.getByRole('region',{name:'완료'})).getByText('P0'));
   expect(move).toHaveBeenCalledWith(tasks[0],'done');
   expect(priority).toHaveBeenCalledTimes(2);
 });
@@ -90,4 +90,16 @@ test('inline arrows use peers in the same group and priority changes target the 
   fireEvent.change(screen.getByLabelText('다음 업무 우선순위 변경'),{target:{value:'P3'}});
   expect(priority).toHaveBeenCalledWith(other,'P3',undefined,'before');
   expect(arrange).not.toHaveBeenCalled();
+});
+
+test('card links open the matching mail and comments independently of status changes',()=>{
+  const onMail=vi.fn(),onComments=vi.fn(),onMove=vi.fn();
+  const task={...tasks[0],mail_id:'m1',comments:[{id:'c1'}]};
+  render(<Kanban tasks={[task]} canMove={()=>true} onMail={onMail} onComments={onComments} onMove={onMove}/>);
+  expect(screen.getByText('마감 미정')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:/원본 메일 보기/}));
+  expect(onMail).toHaveBeenCalledWith('m1');
+  fireEvent.click(screen.getByRole('button',{name:/댓글 1개 보기/}));
+  expect(onComments).toHaveBeenCalledWith(task.id);
+  expect(onMove).not.toHaveBeenCalled();
 });

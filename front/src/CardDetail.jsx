@@ -35,8 +35,8 @@ export function CardForm({task,save,cancel,busy,labels=[]}) {
     save(fields);
   }
   return <form className="form card-fields" onSubmit={submit}>
-    <label>업무 제목<input autoFocus required maxLength={10000} value={title} onChange={e=>setTitle(e.target.value)}/></label>
-    <label>업무 내용<textarea rows={5} maxLength={10000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+    <label>업무 제목<input data-initial-focus autoFocus required placeholder="업무 제목을 입력하세요" maxLength={10000} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+    <label>업무 내용<textarea rows={4} placeholder="목표나 참고할 내용을 입력하세요" maxLength={10000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
     {!task.id && <LabelPicker labels={labels} selected={selected} busy={busy}
       addLabel={label=>{setSelected(prev=>[...prev,label]);return true;}}
       removeLabel={label=>setSelected(prev=>prev.filter(l=>l!==label))}/>}
@@ -49,7 +49,7 @@ export function CardForm({task,save,cancel,busy,labels=[]}) {
         {['P0','P1','P2','P3'].map(p=><option key={p}>{p}</option>)}</select></label>
     </div>
     {changedPriority && <label>우선순위 변경 사유<input required value={reason} onChange={e=>setReason(e.target.value)}/></label>}
-    <label>마감일<input type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>
+    <label>마감 일시<input type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>
     <div className="cycle-actions"><button type="button" className="secondary" onClick={cancel}>취소</button>
       <button className="primary" disabled={busy||!title.trim()||(changedPriority&&!reason.trim())}>{task.id?'저장':'업무 등록'}</button></div>
   </form>;
@@ -73,8 +73,8 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
         {task.priority_result.quick_win && <span className="badge">빠른 처리</span>}
       </div>
       <dl>
-        <dt><CalendarDays size={16}/> 마감일</dt>
-        <dd>{task.due_at?new Date(task.due_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'미지정'}</dd>
+        <dt><CalendarDays size={16}/> 마감 일시</dt>
+        <dd>{task.due_at?new Date(task.due_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'마감 미정'}</dd>
       </dl>
       <h3>업무 내용</h3>
       <p>{task.description||'등록된 내용이 없습니다.'}</p>
@@ -85,7 +85,7 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
   </section>;
 }
 
-export function Comments({task,act,busy}) {
+export function Comments({task,act,busy,headingRef}) {
   const [author,setAuthor]=useState(()=>{try{return localStorage.getItem('onavi-name')||'';}catch{return '';}});
   const [content,setContent]=useState('');
   async function submit(e) {
@@ -97,7 +97,7 @@ export function Comments({task,act,busy}) {
     }
   }
   return <section className="conversation">
-    <h3><MessageCircle size={17}/> 댓글 {task.comments.length}</h3>
+    <h3 tabIndex={-1} ref={headingRef}><MessageCircle size={17}/> 댓글 {task.comments.length}</h3>
     {task.comments.map(c=><article key={c.id}>
       <span>{c.author[0]}</span><div><strong>{c.author}</strong>
         <time>{new Date(c.created_at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>

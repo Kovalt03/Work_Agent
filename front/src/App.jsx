@@ -1,6 +1,7 @@
+import SearchField from './SearchField';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BoardHeader, BoardForm, Backlog, period } from "./Boards";
-import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
 import {CardDetail,CardForm,Comments} from './CardDetail';
@@ -29,6 +30,7 @@ function taskLocked(task, workflows) {
 export default function App() {
   const [newCard,setNewCard]=useState(null);
   const [boardDraft,setBoardDraft]=useState(null);
+  const commentsHeading = useRef(null);
   const [boardTaskId, setBoardTaskId] = useState(null);
   const [folder,setFolder] = useState('inbox');
   const [page, setPage] = useState('tasks');
@@ -148,6 +150,10 @@ export default function App() {
   const visibleTasks=sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
   const extraCount=detailCount(filters);
   const activeTask = canonicalTasks.find(t=>t.id===boardTaskId);
+  function openComments(id) {
+    openCard(id);
+    requestAnimationFrame(()=>commentsHeading.current?.focus());
+  }
   async function openCard(id) {
     setBoardTaskId(id);
     const reminder=data.notifications.some(n=>!n.read_at && n.payload.task_id===id);
@@ -213,7 +219,7 @@ export default function App() {
           source:data.boards.find(b=>b.id===detailTask.archived_board_id)});}}/>
       <TaskLinks task={detailTask} data={data} labels={labels} busy={busy}
         select={selectMail} showAssistant={showAssistant} startReply={startReply}/>
-      <Comments task={detailTask} act={act} busy={busy}/>
+      <Comments headingRef={commentsHeading} task={detailTask} act={act} busy={busy}/>
       <details className="workspace-section"><summary>진행 메모 · 변경 기록</summary><TaskActivity task={detailTask} sourceTasks={data.tasks} act={act} busy={busy}/></details>
     </div>;
   };
@@ -244,7 +250,7 @@ export default function App() {
           {currentBoard && <BoardHeader board={currentBoard} edit={()=>openBoardForm(true)} add={()=>setNewCard("todo")}/>}
           <div className="kanban-tools">
             <strong>{visibleTasks.length}건</strong>
-            <SearchBox query={query} setQuery={setQuery}/>
+            <SearchField label="검색" placeholder="업무·태그·메일·발신자" value={query} onChange={setQuery}/>
             <button className="filter-pill" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}>
               필터{extraCount>0 ? ` · ${extraCount}` : ''} {filtersOpen?'▴':'▾'}
             </button>
@@ -275,7 +281,7 @@ export default function App() {
             onArrange={task=>{setError('');arrange(task);}}
             onMove={(task,status) => act(() => api(`/tasks/${task.id}`, {
               method:'PATCH', body:{expected_version:task.version,status}
-            }), '상태를 변경했습니다.')} active={activeTask} onOpen={openCard} add={setNewCard}/>}
+            }), '상태를 변경했습니다.')} active={activeTask} onOpen={openCard} onComments={openComments} onMail={id=>selectMail({kind:'mail',id})} add={setNewCard}/>}
           </div>
           {activeTask && <aside className="board-detail compact-board" aria-label="업무 상세 패널">{renderTaskPanel(activeTask)}</aside>}
         </div>}
@@ -333,7 +339,7 @@ export default function App() {
         </div>
       </div>
     </Modal>}
-    {newCard && <Modal title="업무 추가" onClose={()=>setNewCard(null)}>
+    {newCard && <Modal className="task-modal" title="업무 추가" onClose={()=>setNewCard(null)}>
       {error && <p role="alert">{error}</p>}
       <CardForm labels={data.classification.labels} task={{status:newCard}} busy={busy} cancel={()=>setNewCard(null)} save={async body=>{
         let created;
@@ -343,10 +349,9 @@ export default function App() {
       }}/>
     </Modal>}
     {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}><Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
-    {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><button className="primary" disabled={busy} onClick={()=>startReply(selected.id)}>
-      <Sparkles size={16}/> 답장 도우미로 열기</button>
+    {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}>
       {error && <p role="alert">{error}</p>}
-      <MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
+      <MailDetail onReply={()=>startReply(selected.id)} id={selected.id} act={act} busy={busy}/></Modal>}
     {workflow && !(pending && workflow.status==='sent') && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={data} act={act} busy={busy}/></Modal>}
     {notificationsOpen && <Modal className="notice-modal" title={`알림 · 읽지 않음 ${data.unread}`} onClose={()=>setNotificationsOpen(false)}>
       {error && <p role="alert">{error}</p>}
@@ -355,7 +360,6 @@ export default function App() {
   </div>;
 }
 
-function SearchBox({query,setQuery}) {return <label className="search"><Search size={16}/><input type="search" aria-label="검색" placeholder="업무·태그·메일·발신자" value={query} onChange={e=>setQuery(e.target.value)}/></label>;}
 function Modal({title,onClose,children,className=''}) {
   const dialog = useRef(null);
   const closeRef = useRef(onClose);
@@ -389,12 +393,41 @@ function Composer({busy,act,onDone}) {
   const submit=()=>act(async()=>{await api('/demo/ingest',{method:'POST',body:{...sample,external_mail_id:crypto.randomUUID(),received_at:new Date().toISOString()}});onDone();},'메일이 도착했습니다. 분석을 시작합니다.');
   return <>{loadError&&<div role="alert" className="error">{loadError}</div>}<p className="subtle">시나리오를 골라 메일 수신부터 답장까지 체험해 보세요.</p><div className="sample-grid">{samples.map(s=><button className={sample?.external_mail_id===s.external_mail_id?'selected':''} key={s.external_mail_id} onClick={()=>{setSample({...s});setCustom(false);}}><Mail size={16}/>{s.subject}</button>)}</div>{sample&&<div className="form"><label>발신자<input value={sample.sender.email} onChange={e=>setSample({...sample,sender:{...sample.sender,email:e.target.value}})}/></label><label>제목<input value={sample.subject} onChange={e=>{setCustom(true);setSample({...sample,subject:e.target.value});}}/></label><label>본문<textarea rows={5} value={sample.body} onChange={e=>{setCustom(true);setSample({...sample,body:e.target.value});}}/></label><p className="hint">{custom?'목업은 줄마다 업무를 만들고 키워드로 분류합니다. 실제 AI 분석은 Agent 연결 후 가능합니다.':'한 메일에 여러 업무가 있으면 각각 카드로 생성됩니다.'}</p><button className="primary" disabled={busy} onClick={submit}><ArrowDownLeft size={16}/> 메일 수신 테스트</button></div>}</>;
 }
-function MailDetail({id,act,busy}) {
+function MailDetail({id,act,busy,onReply}) {
   const [mail,setMail]=useState(null),[loadError,setLoadError]=useState('');
   useEffect(()=>{let active=true;setMail(null);setLoadError('');api('/mails/'+id).then(value=>{if(active)setMail(value);}).catch(e=>{if(active)setLoadError(e.message);});return()=>{active=false;};},[id]);
   if(loadError)return <div className='error' role='alert'>{loadError}</div>;
   if(!mail)return <p>메일을 불러오는 중…</p>;
-  return <div className="form"><Badge>{labels[mail.analysis_status]}</Badge><h2>{mail.subject}</h2><p className="subtle">{mail.sender.name} &lt;{mail.sender.email}&gt;<br/>{fmt(mail.received_at)}</p><pre className="mail-body">{mail.body}</pre><button className="secondary" disabled={busy||['queued','running'].includes(mail.analysis_status)} onClick={()=>act(async()=>{await api(`/mails/${id}/analyses`,{method:'POST',body:{},headers:key()});setMail(await api('/mails/'+id));},'재분석을 요청했습니다. 기존 업무는 유지됩니다.')}><RefreshCw size={16}/> 재분석</button><p className="hint">재분석은 비교용 결과로 저장하며 기존 업무와 답장을 덮어쓰지 않습니다.</p>{mail.analyses.map(r=><details key={r.id}><summary>{labels[r.status]||r.status} · {fmt(r.created_at)}</summary>{r.error&&<p>{r.error}</p>}{r.result?.requests.map(i=><div className="analysis-item" key={i.item_index}><Priority value={i.priority_result.priority}/>{i.extraction.content}</div>)}</details>)}</div>;
+  const reanalyze=()=>act(async()=>{
+    await api(`/mails/${id}/analyses`,{method:'POST',body:{},headers:key()});
+    setMail(await api('/mails/'+id));
+  },'재분석을 요청했습니다. 기존 업무는 유지됩니다.');
+  return <article className="mail-detail">
+    <header>
+      <Badge tone={mail.analysis_status==='failed'?'red':''}>{labels[mail.analysis_status]}</Badge>
+      <time>{fmt(mail.received_at)}</time>
+    </header>
+    <h3>{mail.subject||'(제목 없음)'}</h3>
+    <p className="subtle">{mail.sender.name} &lt;{mail.sender.email}&gt;</p>
+    <pre className="mail-body">{mail.body}</pre>
+    <div className="cycle-actions">
+      <button className="primary" disabled={busy} onClick={onReply}><Sparkles size={16}/> 답장 도우미로 열기</button>
+    </div>
+    <section className="analysis-history">
+      <header><h4>분석 이력 · {mail.analyses.length}</h4>
+        <button className="secondary" disabled={busy||['queued','running'].includes(mail.analysis_status)}
+          onClick={reanalyze}><RefreshCw size={15}/> 재분석</button>
+      </header>
+      <p className="hint">재분석 결과는 비교용으로 저장됩니다. 기존 업무와 답장은 유지됩니다.</p>
+      {mail.analyses.map(r=><details key={r.id}>
+        <summary>{labels[r.status]||r.status} · {fmt(r.created_at)}</summary>
+        {r.error&&<p role="alert">{r.error}</p>}
+        {r.result?.requests?.map(i=><div className="analysis-item" key={i.item_index}>
+          <Priority value={i.priority_result.priority}/>{i.extraction.content}
+        </div>)}
+      </details>)}
+    </section>
+  </article>;
 }
 function Workflow({workflow:w,data,act,busy,assistant=false}) {
   const d=w.current_draft;
@@ -466,8 +499,8 @@ function Mailbox({data,folder,changeFolder,select}) {
       <div className="tabs">{[['inbox','받은 메일',data.mails.length],['sent','보낸 메일',data.deliveries.length]].map(([id,title,count])=>
         <button key={id} aria-pressed={folder===id} className={folder===id?'selected':''}
           onClick={()=>{changeFolder(id);setSearch('');}}>{title} · {count}</button>)}</div>
-      <label className="search"><Search size={16}/><input type="search" aria-label="메일 검색"
-        placeholder={inbox?'제목, 보낸 사람 검색':'제목, 받는 사람, 본문 검색'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <SearchField label="메일 검색" placeholder={inbox?'제목, 보낸 사람 검색':'제목, 받는 사람, 본문 검색'}
+        value={search} onChange={setSearch}/>
     </div>
     <div className="list-panel">
       {rows.map(item=>{
