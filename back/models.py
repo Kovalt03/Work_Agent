@@ -72,7 +72,28 @@ class Mail(Strict):
         return value
 
 
-class TaskPatch(Strict):
+class CardFields(Strict):
+    description: str = Field(default='', max_length=10000)
+
+
+class NewCard(CardFields):
+    content: str = Field(min_length=1, max_length=10000)
+    priority: Literal['P0','P1','P2','P3'] = 'P2'
+    status: Literal['todo','in_progress','done'] = 'todo'
+    due_at: datetime | None = None
+
+    @field_validator('due_at')
+    @classmethod
+    def aware(cls, value):
+        return Mail.aware(value) if value else None
+
+
+class CardComment(Strict):
+    author: str = Field(min_length=1,max_length=40)
+    content: str = Field(min_length=1,max_length=3000)
+
+
+class TaskPatch(CardFields):
     target_board_id: int | None = Field(default=None, gt=0)
     expected_version: int
     content: str | None = Field(default=None, min_length=1, max_length=10000)
@@ -193,3 +214,11 @@ class BoardDetails(BoardSchedule):
 
 class BoardCreate(BoardDetails):
     current_id: int = Field(gt=0)
+
+
+class ReplyLinks(Version):
+    task_ids: list[str]
+
+
+class ReplyResolution(Strict):
+    complete: dict[str, int]

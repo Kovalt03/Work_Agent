@@ -24,7 +24,7 @@ export function TagFilter({labels, selected, onChange, mode, onModeChange}) {
 
   return <section className="board-tags" aria-label="태그 필터">
     <div className="board-tag-tools">
-      <strong>태그 필터 · {selected.length}개 선택</strong>
+
       <button type="button" className="tag-mode" role="switch" aria-checked={all}
         aria-label="태그 모두 포함 (AND)" onClick={() => onModeChange(all ? 'any' : 'all')}>
         <span>OR</span><i aria-hidden="true"/><span>AND</span>
@@ -35,7 +35,7 @@ export function TagFilter({labels, selected, onChange, mode, onModeChange}) {
       {selected.length > 0 && <button type="button" className="quiet"
         onClick={() => onChange([])}>태그 선택 해제</button>}
     </div>
-    <div className="board-tag-list">
+    <div className="board-tag-list"><strong>업무 유형</strong>
       {visible.map(({id, name}) => {
         const active = selected.includes(id);
         return <button key={id} type="button" aria-pressed={active}

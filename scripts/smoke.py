@@ -41,10 +41,12 @@ def main():
         w = response.json(); d = w['current_draft']
         response = c.post(f"/api/reply-drafts/{d['id']}/approve-and-send", headers={'Idempotency-Key':str(uuid.uuid4())}, json={
             'expected_draft_version':d['version'],'expected_workflow_version':w['version'],
-            'task_versions':d['task_versions'], 'completion_actions':[{'task_id':tid,'after_send':'done'} for tid in d['covered_task_ids']]})
+            'task_versions':d['task_versions'], 'completion_actions':[{'task_id':tid,'after_send':'unchanged'} for tid in d['covered_task_ids']]})
         assert response.status_code == 202, response.text
         w = wait_for(get_workflow, lambda w: w['status']=='sent')
         assert w['delivery']['snapshot']['body'] == d['body']
+        assert c.post('/api/deliveries/'+w['delivery']['id']+'/resolve',
+                      json={'complete':d['task_versions']}).status_code == 200
         with c.stream('GET', '/api/events?after=0') as stream:
             first_event = next(line for line in stream.iter_lines() if line.startswith('data:'))
             assert json.loads(first_event[5:])['notification_id']

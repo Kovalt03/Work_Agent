@@ -89,3 +89,15 @@ CREATE TABLE IF NOT EXISTS classification_suggestions (
  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','approved','rejected')),
  created_at TEXT NOT NULL, UNIQUE(task_id,kind,normalized)
 );
+
+CREATE TABLE IF NOT EXISTS reply_task_links (
+ workflow_id TEXT PRIMARY KEY REFERENCES workflows(id),
+ task_ids TEXT NOT NULL,
+ resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS task_comments (
+ id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+ author TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_by_task ON task_comments(task_id,created_at);

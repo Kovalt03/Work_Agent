@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from . import config, service, push, classification
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import NewCard, CardComment, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -29,7 +29,7 @@ async def lifespan(app):
             await worker
 
 
-app = FastAPI(title='Orbit Backend', version='0.2.0', lifespan=lifespan)
+app = FastAPI(title="O'Navi Backend", version='0.2.0', lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
 
@@ -121,11 +121,43 @@ def reanalyze(mid: str, idempotency_key: str = Header(default='')):
         return response
 
 
+@app.post('/api/tasks', status_code=201)
+def add_card(body: NewCard):
+    title = body.content.strip()
+    if not title:
+        service.fail(422, 'EMPTY_TITLE', '업무 제목을 입력하세요.')
+    with connection(True) as db:
+        tid, stamp = uid(), now()
+        extraction = {'content':title, 'evidence':[]}
+        db.execute("""INSERT INTO tasks(id,item_index,content,description,priority,status,due_at,needs_review,
+            extraction,priority_result,created_at,updated_at,viewed_at,started_at,completed_at)
+            VALUES(?,0,?,?,?,?,?,0,?,?,?,?,?,?,?)""",
+            (tid,title,body.description.strip(),body.priority,body.status,body.model_dump(mode='json')['due_at'],
+             dump(extraction),dump({'quick_win':False}),stamp,stamp,stamp,
+             stamp if body.status=='in_progress' else None,stamp if body.status=='done' else None))
+        classification.propose(db,tid,extraction,{})
+        return service.task_data(service.row(db,'tasks',tid))
+
+
+@app.post('/api/tasks/{tid}/comments', status_code=201)
+def add_comment(tid: str, body: CardComment):
+    if not body.content.strip() or not body.author.strip():
+        service.fail(422, 'EMPTY_COMMENT', '표시 이름과 댓글을 입력하세요.')
+    with connection(True) as db:
+        task = service.row(db, 'tasks', tid)
+        if task['merged_into']:
+            service.fail(409, 'MERGED_TASK', '대표 업무에 댓글을 작성하세요.')
+        comment = dict(id=uid(),task_id=tid,author=body.author.strip(),content=body.content.strip(),created_at=now())
+        db.execute('INSERT INTO task_comments VALUES(:id,:task_id,:author,:content,:created_at)',comment)
+        return comment
+
+
 @app.get('/api/tasks')
 def tasks():
     with connection() as db:
         db.execute('BEGIN')
         return {
+            'comments': [dict(c) for c in db.execute('SELECT * FROM task_comments ORDER BY created_at')],
             'boards': [dict(b) for b in db.execute('SELECT * FROM boards ORDER BY id DESC')],
             'items': [service.task_data(t) for t in db.execute('SELECT * FROM tasks ORDER BY priority,created_at')],
         }
@@ -333,13 +365,60 @@ def approve(did: str, request: Approval, idempotency_key: str = Header(default='
     return service.approve(did, request, idempotency_key)
 
 
+@app.put('/api/reply-workflows/{wid}/tasks')
+def link_tasks(wid: str, body: ReplyLinks):
+    with connection(True) as db:
+        wf = service.row(db, 'workflows', wid)
+        service.check_version(wf['version'], body.expected_version)
+        if wf['status'] != 'draft_ready':
+            service.fail(409, 'NOT_READY', '초안 준비가 완료된 후 연결할 수 있습니다.')
+        ids = list(dict.fromkeys(body.task_ids))
+        for tid in ids:
+            task = service.row(db, 'tasks', tid)
+            if task['merged_into'] or task['status'] in ('done','cancelled'):
+                service.fail(409, 'TASK_CHANGED', '진행 가능한 업무만 연결할 수 있습니다.')
+        db.execute("""INSERT INTO reply_task_links(workflow_id,task_ids) VALUES(?,?)
+                      ON CONFLICT(workflow_id) DO UPDATE SET task_ids=excluded.task_ids""", (wid,dump(ids)))
+        db.execute('UPDATE workflows SET version=version+1,updated_at=? WHERE id=?', (now(),wid))
+        history(db, wid, 'linked_tasks', ids)
+        return service.workflow_data(db, service.row(db, 'workflows', wid))
+
+
 @app.get('/api/deliveries')
 def deliveries():
     with connection() as db:
         items = []
-        for d in db.execute('SELECT * FROM deliveries ORDER BY created_at DESC').fetchall():
-            items.append({**dict(d), 'snapshot': json.loads(d['snapshot'])})
+        for d in db.execute("""SELECT d.*, l.task_ids, l.resolved_at FROM deliveries d
+                               LEFT JOIN reply_task_links l ON l.workflow_id=d.workflow_id
+                               ORDER BY d.created_at DESC"""):
+            item = dict(d)
+            item['snapshot'] = json.loads(d['snapshot'])
+            ids = item.pop('task_ids')
+            item['linked_task_ids'] = json.loads(ids) if ids else list(item['snapshot'].get('completion_actions', {}))
+            item['completion_pending'] = bool(ids and d['status']=='sent' and item['linked_task_ids'] and not d['resolved_at'])
+            items.append(item)
         return {'items': items}
+
+
+@app.post('/api/deliveries/{did}/resolve')
+def resolve_delivery(did: str, body: ReplyResolution):
+    with connection(True) as db:
+        delivery = service.row(db, 'deliveries', did)
+        wid = delivery['workflow_id']
+        links = db.execute('SELECT * FROM reply_task_links WHERE workflow_id=?', (wid,)).fetchone()
+        if delivery['status'] != 'sent' or not links or links['resolved_at']:
+            service.fail(409, 'NOT_PENDING', '발송 완료 후 한 번만 처리할 수 있습니다.')
+        if not set(body.complete).issubset(json.loads(links['task_ids'])):
+            service.fail(422, 'NOT_LINKED', '이 답장과 연결된 업무만 완료할 수 있습니다.')
+        for tid, version in body.complete.items():
+            task = service.row(db, 'tasks', tid)
+            if task['status'] in ('done','cancelled') or task['archived_board_id']:
+                service.fail(409, 'TASK_CHANGED', '업무 상태가 변경되었습니다. 다시 확인해 주세요.')
+            service.apply_task_change(db, tid, TaskPatch(expected_version=version, status='done',
+                                      override_reason='답장 발송 후 사용자 완료 확인'))
+        db.execute('UPDATE reply_task_links SET resolved_at=? WHERE workflow_id=?', (now(),wid))
+        history(db, wid, 'reply_completion', body.complete)
+        return {'completed':list(body.complete)}
 
 
 @app.get('/api/notifications')

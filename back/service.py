@@ -36,6 +36,8 @@ def workflow_data(db, wf):
     for key in ['items', 'questions', 'answers']:
         w[key] = json.loads(w[key])
     w['current_draft'] = draft_data(db.execute('SELECT * FROM drafts WHERE id=?', (w['draft_id'],)).fetchone())
+    links = db.execute('SELECT task_ids FROM reply_task_links WHERE workflow_id=?', (wf['id'],)).fetchone()
+    w['linked_task_ids'] = json.loads(links['task_ids']) if links else None
     w['delivery'] = None
     delivery = db.execute('SELECT * FROM deliveries WHERE workflow_id=? ORDER BY created_at DESC LIMIT 1', (w['id'],)).fetchone()
     if delivery:
@@ -109,43 +111,49 @@ def progress_times(task, status, timestamp):
 
 
 def update_task(task_id, patch):
-    changes = patch.model_dump(mode='json', exclude_unset=True)
     with connection(True) as db:
-        task = row(db, 'tasks', task_id)
-        if task['merged_into']:
-            fail(409, 'MERGED_TASK', '병합된 업무는 대표 업무에서 수정해 주세요.')
-        check_version(task['version'], patch.expected_version)
-        if task_locked(db, task_id):
-            fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
-        target = changes.pop('target_board_id', None)
-        if task['archived_board_id'] and patch.status and patch.status != 'done':
-            if not db.execute('SELECT 1 FROM boards WHERE id=? AND closed_at IS NULL', (target,)).fetchone():
-                fail(409, 'BOARD_CHANGED', '현재 보드를 다시 확인한 뒤 이동해 주세요.')
-        reason = changes.pop('override_reason', None)
-        changes.pop('expected_version')
-        if not changes or any(v is None for k, v in changes.items() if k != 'due_at'):
-            fail(422, 'INVALID_CHANGE', '변경할 값을 입력해 주세요.')
-        if 'priority' in changes and not (reason and reason.strip()):
-            fail(422, 'REASON_REQUIRED', '우선순위 변경 사유가 필요합니다.')
-        if all(task[k] == v for k, v in changes.items()):
-            return task_data(task)
-        before = task_data(task)
-        timestamp = now()
-        if 'status' in changes:
-            changes.update(progress_times(task, changes['status'], timestamp))
-        changes.update(version=task['version'] + 1, updated_at=timestamp)
-        db.execute('UPDATE tasks SET ' + ','.join(f'{k}=?' for k in changes) + ' WHERE id=?', (*changes.values(), task_id))
-        after = task_data(row(db, 'tasks', task_id))
-        db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), task_id, dump(before), dump(after), reason, now()))
-        # Invalidate a pending generation/approval. Keep the old draft for history.
-        mail_ids = {task['mail_id']} | {r['mail_id'] for r in db.execute('SELECT mail_id FROM tasks WHERE merged_into=?', (task_id,))}
-        for wf in db.execute("SELECT * FROM workflows WHERE status NOT IN ('sent','cancelled','send_failed','merge_review')").fetchall():
-            if wf['mail_id'] not in mail_ids:
-                continue
-            version = wf['version'] + 1
-            db.execute("UPDATE workflows SET version=?,status='planning',updated_at=? WHERE id=?", (version, now(), wf['id']))
-            enqueue(db, 'plan', wf['id'], {'input_version': version})
-        return after
+        return apply_task_change(db, task_id, patch)
+
+
+def apply_task_change(db, task_id, patch):
+    changes = patch.model_dump(mode='json', exclude_unset=True)
+    task = row(db, 'tasks', task_id)
+    if task['merged_into']:
+        fail(409, 'MERGED_TASK', '병합된 업무는 대표 업무에서 수정해 주세요.')
+    check_version(task['version'], patch.expected_version)
+    if task_locked(db, task_id):
+        fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
+    target = changes.pop('target_board_id', None)
+    if task['archived_board_id'] and patch.status and patch.status != 'done':
+        if not db.execute('SELECT 1 FROM boards WHERE id=? AND closed_at IS NULL', (target,)).fetchone():
+            fail(409, 'BOARD_CHANGED', '현재 보드를 다시 확인한 뒤 이동해 주세요.')
+    reason = changes.pop('override_reason', None)
+    changes.pop('expected_version')
+    if not changes or any(v is None for k, v in changes.items() if k != 'due_at'):
+        fail(422, 'INVALID_CHANGE', '변경할 값을 입력해 주세요.')
+    if 'priority' in changes and not (reason and reason.strip()):
+        fail(422, 'REASON_REQUIRED', '우선순위 변경 사유가 필요합니다.')
+    if all(task[k] == v for k, v in changes.items()):
+        return task_data(task)
+    before = task_data(task)
+    timestamp = now()
+    if 'status' in changes:
+        changes.update(progress_times(task, changes['status'], timestamp))
+    changes.update(version=task['version'] + 1, updated_at=timestamp)
+    db.execute('UPDATE tasks SET ' + ','.join(f'{k}=?' for k in changes) + ' WHERE id=?', (*changes.values(), task_id))
+    after = task_data(row(db, 'tasks', task_id))
+    db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), task_id, dump(before), dump(after), reason, now()))
+    # Invalidate a pending generation/approval. Keep the old draft for history.
+    mail_ids = {task['mail_id']} | {r['mail_id'] for r in db.execute('SELECT mail_id FROM tasks WHERE merged_into=?', (task_id,))}
+    for wf in db.execute("SELECT * FROM workflows WHERE status NOT IN ('sent','cancelled','send_failed','merge_review')").fetchall():
+        if wf['mail_id'] not in mail_ids or wf['status'] in ('queued_send','sending','send_unknown'):
+            continue
+        if db.execute("SELECT 1 FROM workflow_history WHERE workflow_id=? AND kind='manual_reply'", (wf['id'],)).fetchone():
+            continue
+        version = wf['version'] + 1
+        db.execute("UPDATE workflows SET version=?,status='planning',updated_at=? WHERE id=?", (version, now(), wf['id']))
+        enqueue(db, 'plan', wf['id'], {'input_version': version})
+    return after
 
 
 def save_answers(wid, request):
@@ -221,15 +229,16 @@ def approve(did, request, key):
         covered = set(draft['covered_task_ids'])
         if len(actions) != len(request.completion_actions) or set(actions) != covered or set(request.task_versions) != covered:
             fail(422, 'INVALID_TASKS', '초안에 포함된 업무와 승인 대상이 일치해야 합니다.')
-        modes = {i['task_id']: i['reply_mode'] for i in json.loads(wf['items'])}
+        # New deliveries never change task status in the send worker.
+        actions = {tid: 'unchanged' for tid in covered}
+        db.execute('INSERT OR IGNORE INTO reply_task_links(workflow_id,task_ids) VALUES(?,?)',
+                   (wf['id'], dump(draft['covered_task_ids'])))
         for tid in covered:
             task = row(db, 'tasks', tid)
             if task['merged_into']:
                 fail(409, 'MERGED_TASK', '업무가 병합되어 초안을 다시 검토해야 합니다.')
             check_version(task['version'], request.task_versions[tid])
             check_version(task['version'], draft['task_versions'][tid])
-            if modes[tid] == 'manual_action' and actions[tid] != 'unchanged':
-                fail(422, 'MANUAL_TASK', '수동 작업을 답장으로 완료할 수 없습니다.')
         mail = json.loads(row(db, 'mails', wf['mail_id'])['payload'])
         delivery_id = uid()
         snapshot = {'from': 'me@orbit.local', 'to': draft['to'], 'cc': draft['cc'],

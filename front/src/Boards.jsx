@@ -1,12 +1,11 @@
 import React, {useState} from 'react';
-import {Plus, CheckCircle2} from 'lucide-react';
+import {Plus, Pencil, CalendarDays, CheckCircle2} from 'lucide-react';
 
 export function period(board) {
   return board.start_date ? `${board.start_date} ~ ${board.end_date}` : '일정 미지정';
 }
 
-export function BoardHeader({board, tasks, busy, create, saveBoard}) {
-  const [draft, setDraft] = useState(null);
+export function BoardHeader({board, tasks, busy, create, saveBoard,draft,setDraft,add}) {
   const done = tasks.filter(t => t.status === 'done').length;
   const begin = editing => setDraft({
     editing, id:board.id, name:editing ? board.name : '',
@@ -24,11 +23,11 @@ export function BoardHeader({board, tasks, busy, create, saveBoard}) {
     if (saved) setDraft(null);
   }
   return <section className="cycle-header">
-    <div><small>현재 보드 · 진행 중</small><h2>{board.name}</h2><small>{period(board)}</small>{board.description && <p className="board-description">{board.description}</p>}</div>
-    {!draft ? <div className="cycle-actions">
-      <button className="secondary" onClick={()=>begin(true)}>보드 수정</button>
-      <button className="primary" onClick={()=>begin(false)}><Plus size={16}/> 새 보드 생성</button>
-    </div> :
+    <div className="board-name"><h2>{board.name}</h2>
+      <button disabled={!!draft} className="icon-button" aria-label="보드 수정" onClick={()=>begin(true)}><Pencil size={16}/></button>
+      <small><CalendarDays size={15}/> {period(board)}</small>
+      {board.description && <p className="board-description">{board.description}</p>}</div>
+    {!draft ? <button className="secondary" onClick={add}><Plus size={16}/> 업무 추가</button> :
       <form onSubmit={submit}>
         <input required autoFocus maxLength={80} placeholder="보드 이름" aria-label={draft.editing?'보드 이름':'새 보드 이름'}
           value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/>

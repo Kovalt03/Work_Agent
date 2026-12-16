@@ -46,6 +46,12 @@ beforeEach(() => {
     else if(path==='/reply-workflows/w1/answers'){workflow.answers=Object.fromEntries(body.answers.map(a=>[a.question_id,a]));workflow.version++;workflow.status='draft_ready';data=structuredClone(workflow);}
     else if(path==='/mails/m1')data={...mail,analyses:[]};
     else if(path==='/tasks/t1/history')data={items:[]};
+    else if(path==='/reply-workflows/w1/tasks'){
+      workflow.linked_task_ids=body.task_ids;workflow.version++;data=structuredClone(workflow);
+    }
+    else if(path==='/deliveries/delivery-1/resolve'){
+      deliveries[0].completion_pending=false;data={completed:Object.keys(body.complete)};
+    }
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
     else if(path==='/deliveries')data={items:deliveries};
     else if(path==='/notifications')data={items:notifications,unread_count:notifications.filter(n=>!n.read_at).length};
@@ -85,7 +91,7 @@ test('approval requires explicit confirmation and submits the current snapshot v
   const submitted=requests.find(r=>r.path.endsWith('approve-and-send')).body;
   expect(submitted.expected_draft_version).toBe(1);
   expect(submitted.expected_workflow_version).toBe(2);
-  expect(submitted.completion_actions).toEqual([{task_id:'t1',after_send:'done'}]);
+  expect(submitted.completion_actions).toEqual([{task_id:'t1',after_send:'unchanged'}]);
 });
 
 test('editing invalidates confirmation until saved, and approval uses the saved version',async()=>{
@@ -209,7 +215,7 @@ test('archived task waits for confirmation and opens on active board despite pre
 test('active board name and description are editable',async()=>{
   const user=userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByText('보드 수정'));
+  await user.click(await screen.findByLabelText('보드 수정'));
   await user.clear(screen.getByLabelText('보드 이름'));
   await user.type(screen.getByLabelText('보드 이름'),'운영팀');
   await user.type(screen.getByLabelText('보드 설명'),'주간 정리');
@@ -239,7 +245,7 @@ test('unread filter retains the detail while first view clears NEW',async()=>{
   await user.click(screen.getByText('NEW'));
   await screen.findByRole('button',{name:'미확인 0'});
   expect(screen.queryByText('NEW')).toBeNull();
-  await user.click(screen.getByText('상세 닫기'));
+  await user.click(screen.getByLabelText('상세 닫기'));
   await user.click(screen.getByText('필터 초기화'));
   expect(screen.getByText(task.content)).toBeTruthy();
   expect(screen.queryByRole('combobox',{name:'묶어보기'})).toBeNull();
@@ -277,3 +283,33 @@ test('mailbox opens assistant and required answers generate once without sending
   expect(requests.filter(r=>r.path.endsWith('/answers'))).toHaveLength(1);
   expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(false);
 },10000);
+
+test('assistant links an unrelated card and lists it before approval',async()=>{
+  boardTasks.push({...task,id:'t2',mail_id:'another',content:'별도 업무'});
+  const user=userEvent.setup();render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/업무 어시스턴트/}));
+  await user.click(await screen.findByText('+ 업무 카드 연결'));
+  await user.type(screen.getByLabelText('연결할 업무 검색'),'별도');
+  await user.click(screen.getByRole('button',{name:/별도 업무/}));
+  await screen.findByText('연결된 업무 · 2');
+  expect(requests.find(r=>r.path.endsWith('w1/tasks')).body.task_ids).toEqual(['t1','t2']);
+  await user.click(screen.getByText('검토 및 발송'));
+  expect(within(screen.getByRole('dialog')).getByText('별도 업무')).toBeTruthy();
+});
+
+test('sent task can be deferred then completed from sent mail',async()=>{
+  workflow.status='sent';
+  deliveries=[{id:'delivery-1',status:'sent',completion_pending:true,linked_task_ids:['t1'],
+    workflow_id:'w1',snapshot:{subject:'답장',to:['a@example.com'],body:'본문'}}];
+  const user=userEvent.setup();render(<App/>);
+  await user.click(await screen.findByText('나중에'));
+  expect(requests.some(r=>r.path.endsWith('/resolve'))).toBe(false);
+  await user.click(screen.getByRole('button',{name:/메일함/}));
+  await user.click(screen.getByText('보낸 메일 · 1'));
+  await user.click(screen.getByText('업무 확인 대기'));
+  await user.click(screen.getByText('업무 완료 여부 확인'));
+  await user.click(within(screen.getByRole('dialog')).getByRole('checkbox'));
+  await user.click(screen.getByText('선택한 업무 완료 (1)'));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(requests.find(r=>r.path.endsWith('/resolve')).body).toEqual({complete:{t1:1}});
+});

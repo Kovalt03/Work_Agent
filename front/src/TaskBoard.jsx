@@ -1,16 +1,8 @@
 import React,{useState} from 'react';
+import {Plus,MessageCircle,Mail} from 'lucide-react';
 import {taskStatuses} from './TaskProgress';
-export default function TaskBoard({tasks,active,onOpen,renderDetail,canMove,onMove,onPriority}) {
-  return <div className={`priority-workspace compact-board ${active?'has-detail':''}`}>
-    <Kanban tasks={tasks} activeId={active?.id} onOpen={onOpen} canMove={canMove}
-      onMove={onMove} onPriority={onPriority}/>
-    {active && <aside className="board-detail" aria-label="업무 상세 패널">
-      <div className="detail-panel-heading"><strong>선택한 업무</strong>
-        <button className="quiet" onClick={()=>onOpen(null)}>상세 닫기</button>
-      </div>
-      {renderDetail(active)}
-    </aside>}
-  </div>;
+export default function TaskBoard({active,...props}) {
+  return <Kanban {...props} activeId={active?.id}/>;
 }
 
 const lanes = [
@@ -23,7 +15,7 @@ function laneFor(task) {
   return task.status === 'waiting' ? 'in_progress' : task.status;
 }
 
-export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority}) {
+export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, add}) {
   const [dragged, setDragged] = useState(null);
   const [target, setTarget] = useState(null);
   const excluded = tasks.filter(task => task.status === 'cancelled');
@@ -76,6 +68,8 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority}) {
       </button>
       <footer>
         <small>{task.due_at ? new Date(task.due_at).toLocaleDateString('ko-KR') : '마감 없음'}</small>
+        {!!task.comments?.length && <small><MessageCircle size={13}/> {task.comments.length}</small>}
+        {task.mail_id && <Mail size={14}/>}
         <select data-state={task.status} aria-label={task.content+' 상태 변경'} disabled={!movable} value={task.status}
           onChange={event => onMove(task, event.target.value)}>
           {Object.entries(taskStatuses).map(([value,name]) => <option key={value} value={value}>{name}</option>)}
@@ -85,7 +79,7 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority}) {
   }
 
   return <div className="orbit-board" aria-label="업무 목록">
-    <small className="orbit-help">같은 열의 P0~P3 또는 다른 카드에 놓으면 우선순위가 바뀝니다. 다른 열에 놓으면 상태만 바뀝니다.</small>
+    <small className="orbit-help" hidden>같은 열의 P0~P3 또는 다른 카드에 놓으면 우선순위가 바뀝니다. 다른 열에 놓으면 상태만 바뀝니다.</small>
     {lanes.map(([status,title]) => {
       const items = tasks.filter(task => laneFor(task) === status);
       const allowed = dragged && canMove(dragged) && laneFor(dragged) !== status;
@@ -104,8 +98,8 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority}) {
           if (allowed) onMove(dragged, status);
           resetDrag();
         }}>
-        <h3>{title}<span>{items.length}</span></h3>
-        {items.length > 0 && <div className="orbit-priorities" aria-label="우선순위 드롭 영역">
+        <h3>{title}<span>{items.length}</span>{add && <button className="icon-button" aria-label={title+' 업무 추가'} onClick={()=>add(status)}><Plus size={16}/></button>}</h3>
+        {items.length > 0 && <div hidden={!dragged} className="orbit-priorities" aria-label="우선순위 드롭 영역">
           {['P0','P1','P2','P3'].map(priority =>
             <span key={priority} className={'priority '+priority}
               {...priorityTarget(status, priority)}>{priority}</span>)}

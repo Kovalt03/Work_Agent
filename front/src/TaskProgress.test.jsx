@@ -35,6 +35,7 @@ test('completion summary excludes cancelled tasks and status filters are exact',
   render(<TaskStatusSummary tasks={[task,{...task,id:'t2',status:'done'},{...task,id:'t3',status:'cancelled'}]} onFilter={onFilter}/>);
   expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
   await user.click(screen.getByRole('button',{name:'완료 1'}));expect(onFilter).toHaveBeenCalledWith('done');
+  expect(matchesTask({...task,description:'Project Alpha'},'all',' alpha ')).toBe(true);
   expect(matchesTask(task,'in_progress','')).toBe(false);
   expect(matchesTask({...task,status:'waiting'},'waiting','복구')).toBe(true);
   expect(matchesTask({...task,status:'done'},'open','')).toBe(false);

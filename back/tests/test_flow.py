@@ -87,7 +87,12 @@ def test_complete_flow_requires_approval_and_preserves_edit(client, mail):
     deliveries = client.get('/api/deliveries').json()['items']
     assert len(deliveries) == 1 and deliveries[0]['status'] == 'sent'
     assert deliveries[0]['snapshot']['body'] == '사용자가 수정한 최종 답장입니다.'
-    assert all(t['status'] == 'done' for t in client.get('/api/tasks').json()['items'])
+    assert deliveries[0]['completion_pending']
+    assert all(t['status'] != 'done' for t in client.get('/api/tasks').json()['items'])
+    path = '/api/deliveries/'+deliveries[0]['id']+'/resolve'
+    assert client.post(path, json={'complete':{}}).status_code == 200
+    assert not client.get('/api/deliveries').json()['items'][0]['completion_pending']
+    assert all(t['status'] != 'done' for t in client.get('/api/tasks').json()['items'])
     assert len(mock.outbox()['items']) == 1
 
 
@@ -255,7 +260,7 @@ def test_task_progress_completion_reopen_and_notes(client, mail):
     assert len(client.get(path+'/history').json()['items']) == 5
 
 
-def test_note_preserves_approval_and_automatic_completion_timestamp(client, mail):
+def test_note_preserves_approval_and_confirmed_completion_timestamp(client, mail):
     w = ready_draft(client, mail)
     task = client.get('/api/tasks').json()['items'][0]
     assert client.post('/api/tasks/'+task['id']+'/notes',json={'content':'일정 확인하고 승인 예정'}).status_code == 201
@@ -266,9 +271,13 @@ def test_note_preserves_approval_and_automatic_completion_timestamp(client, mail
     assert r.status_code == 202
     drain()
     tasks=client.get('/api/tasks').json()['items']
+    assert all(t['status']!='done' for t in tasks)
+    path='/api/deliveries/'+r.json()['delivery_id']+'/resolve'
+    assert client.post(path,json={'complete':{t['id']:t['version'] for t in tasks}}).status_code==200
+    tasks=client.get('/api/tasks').json()['items']
     assert all(t['completed_at'] and t['status']=='done' for t in tasks)
     history=client.get('/api/tasks/'+task['id']+'/history').json()['items']
-    assert any(h.get('reason')=='승인된 답장 발송 완료' and h['after']['completed_at'] for h in history)
+    assert any(h.get('reason')=='답장 발송 후 사용자 완료 확인' and h['after']['completed_at'] for h in history)
 
 
 def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
@@ -291,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==10
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==11
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -396,3 +405,43 @@ def test_manual_reply_without_tasks_is_idempotent_and_needs_approval(client, mai
 def test_manual_registration_opens_existing_automatic_reply(client, mail):
     w = ready_draft(client,mail)
     assert client.post('/api/mails/'+w['mail_id']+'/reply').json()['id'] == w['id']
+
+
+def test_link_other_card_and_resolve_only_after_send(client,mail):
+    w = ready_draft(client, mail)
+    other = ingest(client,{**mail,'external_mail_id':'other-link','body':'배포 작업'})
+    drain()
+    task = next(t for t in client.get('/api/tasks').json()['items'] if t['mail_id']==other)
+    tid = task['id']
+    path = '/api/reply-workflows/'+w['id']+'/tasks'
+    res = client.put(path,json={'task_ids':[tid],'expected_version':w['version']})
+    assert res.status_code == 200
+    w = res.json()
+    assert w['linked_task_ids']==[tid]
+    send = client.post('/api/reply-drafts/'+w['current_draft']['id']+'/approve-and-send',
+                       json=approval(w),headers={'Idempotency-Key':'linked'})
+    path = '/api/deliveries/'+send.json()['delivery_id']+'/resolve'
+    decision = {'complete':{tid:task['version']}}
+    assert client.post(path,json=decision).status_code==409
+    drain()
+    assert client.post(path,json={'complete':{'other':1}}).status_code==422
+    assert client.post(path,json={'complete':{tid:0}}).status_code==409
+    assert client.post(path,json=decision).status_code==200
+    assert client.post(path,json=decision).status_code==409
+    tasks=client.get('/api/tasks').json()['items']
+    assert [t['id'] for t in tasks if t['status']=='done']==[tid]
+
+
+def test_manual_card_and_comments(client):
+    card=client.post('/api/tasks',json={'content':'카드 제목','description':'본문','status':'in_progress'}).json()
+    assert card['started_at'] and not card['mail_id']
+    path='/api/tasks/'+card['id']
+    for author in ['김민수','이서연']:
+        assert client.post(path+'/comments',json={'author':author,'content':'내용 확인'}).status_code==201
+    assert client.post(path+'/comments',json={'author':'김민수','content':' '}).status_code==422
+    assert client.patch(path,json={'expected_version':1,'content':'수정','description':'변경'}).status_code==200
+    initialize()
+    data=client.get('/api/tasks').json()
+    assert data['items'][0]['description']=='변경'
+    assert [c['author'] for c in data['comments']]==['김민수','이서연']
+    assert client.get('/api/mails').json()['items']==[]

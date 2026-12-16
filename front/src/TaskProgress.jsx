@@ -15,7 +15,8 @@ export function matchesTask(task, filter, query) {
     (filter === 'open' && !terminal.includes(task.status)) ||
     (filter === 'quick' && !terminal.includes(task.status) && task.priority_result.quick_win) ||
     task.status === filter;
-  return statusMatch && task.content.toLowerCase().includes(query.trim().toLowerCase());
+  const term = query.trim().toLowerCase();
+  return statusMatch && [task.content, task.description || ''].some(value => value.toLowerCase().includes(term));
 }
 
 export function TaskStatusSummary({ tasks, onFilter, answers = 0, onAnswers }) {

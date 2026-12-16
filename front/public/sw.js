@@ -1,7 +1,7 @@
 self.addEventListener('push', event => {
   let data;
   try { data = event.data.json(); } catch { data = {}; }
-  event.waitUntil(self.registration.showNotification(data.title || 'Orbit 알림', {
+  event.waitUntil(self.registration.showNotification(data.title || "O'Navi 알림", {
     body: data.body || '새로운 업무 알림이 있습니다.',
     tag: `orbit-${data.id || 'notification'}`,
     data: { url: '/?notifications=1' },

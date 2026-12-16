@@ -18,7 +18,7 @@ def auth(authorization: str = Header(default='')):
         raise HTTPException(401, 'Invalid service token')
 
 
-app = FastAPI(title='Orbit Mock Agent · no external mail', dependencies=[Depends(auth)])
+app = FastAPI(title="O'Navi Mock Agent · no external mail", dependencies=[Depends(auth)])
 
 
 def meta(request):

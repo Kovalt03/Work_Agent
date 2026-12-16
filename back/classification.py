@@ -89,5 +89,5 @@ def review(sid, request):
 
 def migrate_suggestions(db):
     for task in db.execute('SELECT * FROM tasks WHERE merged_into IS NULL').fetchall():
-        mail=json.loads(service.row(db,'mails',task['mail_id'])['payload'])
+        mail=json.loads(service.row(db,'mails',task['mail_id'])['payload']) if task['mail_id'] else {}
         propose(db,task['id'],json.loads(task['extraction']),mail)

@@ -114,6 +114,29 @@ def initialize():
             db.execute('INSERT INTO schema_version VALUES(10)')
 
 
+    # Rebuild once to allow standalone tasks without synthetic mail or analysis rows.
+    with connection() as db:
+        db.execute('PRAGMA foreign_keys=OFF')
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=11').fetchone():
+            ddl = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()[0]
+            objects = db.execute("""SELECT sql FROM sqlite_master WHERE tbl_name='tasks'
+                AND type IN ('index','trigger') AND sql IS NOT NULL""").fetchall()
+            ddl = ddl.replace('CREATE TABLE tasks ', 'CREATE TABLE tasks_v11 ', 1)
+            for column in ('mail_id','run_id'):
+                ddl = ddl.replace(column+' TEXT NOT NULL REFERENCES',column+' TEXT REFERENCES')
+            db.execute(ddl)
+            db.execute('INSERT INTO tasks_v11 SELECT * FROM tasks')
+            db.execute('DROP TABLE tasks')
+            db.execute('ALTER TABLE tasks_v11 RENAME TO tasks')
+            for obj in objects:
+                db.execute(obj[0])
+            db.execute("ALTER TABLE tasks ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            if db.execute('PRAGMA foreign_key_check').fetchone():
+                raise RuntimeError('Invalid task references')
+            db.execute('INSERT INTO schema_version VALUES(11)')
+
+
 def enqueue(db, kind, entity_id, payload):
     job_id = uid()
     db.execute('INSERT INTO jobs(id,kind,entity_id,payload,available_at,created_at) VALUES(?,?,?,?,?,?)',

@@ -66,7 +66,7 @@ def deliver_one():
     if not event['read_at'] and not event['deleted_at']:
         try:
             webpush(subscription_info=json.loads(sub['subscription']),
-                    data=dump({'title': 'Orbit 알림', 'body': '새로운 업무 알림이 있습니다. 앱에서 확인해 주세요.', 'id': event['id']}),
+                    data=dump({'title': "O'Navi 알림", 'body': '새로운 업무 알림이 있습니다. 앱에서 확인해 주세요.', 'id': event['id']}),
                     vapid_private_key=Vapid.from_pem(keys()['private'].encode()),
                     vapid_claims={'sub': os.getenv('WEB_PUSH_CONTACT', 'mailto:orbit@example.com')},
                     ttl=3600, timeout=10)
