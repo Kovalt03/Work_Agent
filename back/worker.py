@@ -6,7 +6,7 @@ import httpx
 from . import config
 from .contracts import validate_analysis
 from .db import connection, dump, enqueue, history, notify, now, uid
-from .service import create_workflow, row, task_data, progress_times
+from .service import create_workflow, notify_deadlines, row, task_data, progress_times
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +138,8 @@ def apply(db, job, payload, result):
                            (tid, mail['id'], job['run_id'], item['item_index'], e['content'], p['priority'], e['due_at'], int(p['needs_review']), dump(e), dump(p), now(), now()))
                 from .classification import propose
                 propose(db, tid, e, json.loads(mail['payload']))
+                if e['due_at']:
+                    notify_deadlines(db, tid)
             db.execute('UPDATE mails SET applied_run_id=? WHERE id=?', (job['run_id'], mail['id']))
             if result['requests'] and not db.execute(
                     "SELECT 1 FROM workflows WHERE mail_id=? AND status NOT IN ('sent','cancelled')",
@@ -238,8 +240,13 @@ async def process_one():
 
 
 async def run_worker():
+    next_check = 0
     while True:
         try:
+            if time.monotonic() >= next_check:
+                next_check = time.monotonic() + 30
+                with connection(True) as db:
+                    notify_deadlines(db)
             worked = await process_one()
             await asyncio.sleep(0.1 if worked else 0.6)
         except asyncio.CancelledError:

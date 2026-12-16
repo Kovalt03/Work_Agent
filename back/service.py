@@ -112,9 +112,25 @@ def progress_times(task, status, timestamp):
     return {'started_at': started_at, 'completed_at': completed_at}
 
 
+def notify_deadlines(db, task_id=None):
+    # Match the same instant regardless of the timezone in the incoming ISO date.
+    stamp = now()
+    rows = db.execute("""SELECT id,mail_id,due_at FROM tasks
+        WHERE status IN ('todo','in_progress','waiting') AND merged_into IS NULL AND archived_board_id IS NULL
+        AND due_at IS NOT NULL AND julianday(due_at)>julianday(?) AND julianday(due_at)<=julianday(?,'+3 hours')
+        AND NOT EXISTS (SELECT 1 FROM notifications WHERE event_key='due:'||tasks.id||':'||tasks.due_at)"""
+        + (' AND id=?' if task_id else ''), (stamp,stamp,task_id) if task_id else (stamp,stamp)).fetchall()
+    for task in rows:
+        notify(db, 'task.due_soon', task['mail_id'], f"due:{task['id']}:{task['due_at']}",
+               task_id=task['id'], due_at=task['due_at'])
+
+
 def update_task(task_id, patch):
     with connection(True) as db:
-        return apply_task_change(db, task_id, patch)
+        result = apply_task_change(db, task_id, patch)
+        if 'due_at' in patch.model_fields_set or patch.status:
+            notify_deadlines(db, task_id)
+        return result
 
 
 def place_task(task_id, placement):

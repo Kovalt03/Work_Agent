@@ -119,3 +119,40 @@ def test_real_encryption_and_vapid_without_external_send(client, subscription, m
     assert sent[0]['headers']['authorization'].startswith('vapid ')
     with connection() as db:
         assert db.execute('SELECT cursor FROM push_subscriptions').fetchone()[0] > 0
+
+
+def test_deadlines_are_deduplicated_and_retired(client, monkeypatch):
+    from back import service
+    monkeypatch.setattr(service, 'now', lambda:'2026-01-01T00:00:00Z')
+    def alerts():
+        return client.get('/api/notifications').json()
+    card=client.post('/api/tasks',json={'content':'검토','due_at':'2026-01-01T13:00:00+09:00'}).json()
+    path='/api/tasks/'+card['id']
+    assert not alerts()['items']
+    monkeypatch.setattr(service, 'now', lambda:'2026-01-01T01:00:00Z')
+    with connection(True) as db:
+        service.notify_deadlines(db)
+        service.notify_deadlines(db)
+    assert alerts()['unread_count']==1
+    assert alerts()['items'][0]['payload']['task_id']==card['id']
+    client.put(path+'/viewed')
+    assert alerts()['unread_count']==0
+    client.delete('/api/notifications/read')
+    with connection(True) as db:
+        service.notify_deadlines(db)
+    assert not alerts()['items']
+    client.patch(path,json={'expected_version':1,'due_at':'2026-01-01T02:00:00Z'})
+    assert alerts()['unread_count']==1
+    client.patch(path,json={'expected_version':2,'status':'done'})
+    assert not alerts()['items']
+
+
+def test_mail_badge_includes_unread_mail_outside_current_page(client):
+    mid=ingest(client)
+    with connection(True) as db:
+        for i in range(101):
+            notify(db,'analysis.review_required',mid,f'review:{i}')
+    data=client.get('/api/notifications').json()
+    assert len(data['items'])==100 and data['unread_count']==102
+    assert client.patch('/api/notifications/'+str(data['unread_mail'][mid])).status_code==200
+    assert client.get('/api/notifications').json()['unread_mail']=={}

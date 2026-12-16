@@ -138,6 +138,8 @@ def add_card(body: NewCard):
         for label in body.classifications:
             classification.assign(db, tid, label.kind, label.name)
         classification.propose(db,tid,extraction,{})
+        if body.due_at:
+            service.notify_deadlines(db, tid)
         return service.task_data(service.row(db,'tasks',tid))
 
 
@@ -252,7 +254,13 @@ def review_classification(sid: str, request: ClassificationReview):
 def mark_task_viewed(tid: str):
     with connection(True) as db:
         db.execute('UPDATE tasks SET viewed_at=? WHERE id=? AND viewed_at IS NULL', (now(), tid))
-        return {'viewed_at': service.row(db, 'tasks', tid)['viewed_at']}
+        task = service.row(db, 'tasks', tid)
+        db.execute("""UPDATE notifications SET read_at=? WHERE read_at IS NULL AND deleted_at IS NULL AND
+            (event_key=? OR (type='analysis.completed' AND mail_id=? AND NOT EXISTS
+              (SELECT 1 FROM tasks WHERE mail_id=? AND viewed_at IS NULL AND merged_into IS NULL
+                AND archived_board_id IS NULL AND status NOT IN ('done','cancelled'))))""",
+            (now(),f"due:{tid}:{task['due_at']}",task['mail_id'],task['mail_id']))
+        return {'viewed_at': task['viewed_at']}
 
 
 @app.put('/api/tasks/{tid}/position')
@@ -432,8 +440,13 @@ def resolve_delivery(did: str, body: ReplyResolution):
 @app.get('/api/notifications')
 def notifications():
     with connection() as db:
-        rows = db.execute('SELECT * FROM notifications WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 100').fetchall()
+        db.execute('BEGIN')
+        rows = db.execute("""SELECT * FROM notifications WHERE deleted_at IS NULL
+            ORDER BY read_at IS NOT NULL, id DESC LIMIT 100""").fetchall()
+        unread_mail = {r['mail_id']:r['id'] for r in db.execute("""SELECT id,mail_id FROM notifications
+            WHERE type='mail.received' AND deleted_at IS NULL AND read_at IS NULL""")}
         return {'items': [{**dict(n), 'payload': json.loads(n['payload'])} for n in rows],
+                'unread_mail': unread_mail,
                 'unread_count': db.execute('SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND deleted_at IS NULL').fetchone()[0]}
 
 

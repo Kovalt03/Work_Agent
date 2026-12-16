@@ -143,6 +143,23 @@ def initialize():
                     AND NEW.status IN ('waiting','in_progress'))))
                 BEGIN UPDATE tasks SET board_position=NULL WHERE id=NEW.id; END""")
             db.execute('INSERT INTO schema_version VALUES(12)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=13').fetchone():
+            # Standalone tasks can have deadlines without a source email.
+            if any(col['name']=='mail_id' and col['notnull'] for col in db.execute('PRAGMA table_info(notifications)')):
+                db.execute("""CREATE TABLE notifications_v13 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, type TEXT NOT NULL,
+                    mail_id TEXT REFERENCES mails(id), payload TEXT NOT NULL, read_at TEXT, created_at TEXT NOT NULL,
+                    deleted_at TEXT)""")
+                db.execute("""INSERT INTO notifications_v13 SELECT id,event_key,type,mail_id,payload,
+                    read_at,created_at,deleted_at FROM notifications""")
+                db.execute('DROP TABLE notifications')
+                db.execute('ALTER TABLE notifications_v13 RENAME TO notifications')
+            db.execute("""CREATE TRIGGER retire_deadline AFTER UPDATE OF status,due_at,merged_into,archived_board_id ON tasks
+                WHEN OLD.due_at IS NOT NULL AND (NEW.due_at IS NOT OLD.due_at OR NEW.status IN ('done','cancelled')
+                      OR NEW.merged_into IS NOT NULL OR NEW.archived_board_id IS NOT NULL)
+                BEGIN UPDATE notifications SET deleted_at=CURRENT_TIMESTAMP,event_key='retired:'||id
+                WHERE event_key='due:'||OLD.id||':'||OLD.due_at; END""")
+            db.execute('INSERT INTO schema_version VALUES(13)')
 
 
 def enqueue(db, kind, entity_id, payload):

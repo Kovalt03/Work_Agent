@@ -55,6 +55,10 @@ beforeEach(() => {
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
     else if(path==='/deliveries')data={items:deliveries};
     else if(path==='/notifications')data={items:notifications,unread_count:notifications.filter(n=>!n.read_at).length};
+    else if(path==='/notifications/1' && options.method==='PATCH'){
+      notifications=notifications.map(n=>n.id===1?{...n,read_at:new Date().toISOString()}:n);
+      data={read:true};
+    }
     else if(path==='/notifications/read-all'){notifications=notifications.map(n=>({...n,read_at:'2026-12-11T00:00:00Z'}));data={updated:notifications.length};}
     else if(path==='/notifications/read'){notifications=notifications.filter(n=>!n.read_at);data={deleted:1};}
     else if(path==='/reply-drafts/d1'&&options.method==='PATCH'){
@@ -367,4 +371,26 @@ test('board creation previews all current tasks and cancels without creating a b
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(trigger);
   expect(requests.some(r=>r.path==='/boards')).toBe(false);
+});
+
+test('urgent filter opens the due task and leaves new mail unread',async()=>{
+  const due_at=new Date(Date.now()+3600000).toISOString();
+  const created_at=new Date().toISOString();
+  boardTasks=[{...task,viewed_at:null,due_at}];
+  notifications=[
+    {id:1,type:'task.due_soon',mail_id:'m1',payload:{task_id:'t1',due_at},created_at},
+    {id:2,type:'mail.received',mail_id:'m1',payload:{},created_at}
+  ];
+  const user=userEvent.setup();render(<App/>);
+  await screen.findByLabelText('미확인 업무 1건');
+  expect(screen.getByLabelText('읽지 않은 알림 2건')).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'알림 열기'}));
+  const modal=within(screen.getByRole('dialog'));
+  await user.click(modal.getByRole('button',{name:'빠른 확인'}));
+  expect(modal.queryByText('새 메일')).toBeNull();
+  await user.click(modal.getByRole('button',{name:/마감 임박.*일정 문의 답장/}));
+  await screen.findByRole('complementary',{name:'업무 상세 패널'});
+  await waitFor(()=>expect(screen.queryByLabelText('미확인 업무 1건')).toBeNull());
+  expect(screen.getByLabelText('새 메일 1건')).toBeTruthy();
+  expect(screen.getByLabelText('읽지 않은 알림 1건')).toBeTruthy();
 });

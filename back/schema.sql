@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 CREATE TABLE IF NOT EXISTS notifications (
  id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, type TEXT NOT NULL,
- mail_id TEXT NOT NULL REFERENCES mails(id), payload TEXT NOT NULL, read_at TEXT, created_at TEXT NOT NULL
+ mail_id TEXT REFERENCES mails(id), payload TEXT NOT NULL, read_at TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS idempotency (
  scope TEXT NOT NULL, key TEXT NOT NULL, payload_hash TEXT NOT NULL, response TEXT NOT NULL,

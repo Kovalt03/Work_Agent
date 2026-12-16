@@ -85,7 +85,7 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, on
     }
     const movable = canMove(task);
     return <article {...priorityTarget(laneFor(task),task.priority,task)} key={task.id} className="orbit-card" draggable={movable}
-      data-active={activeId === task.id} data-dragging={dragged?.id === task.id}
+      data-imminent={task.flags?.imminent} data-active={activeId === task.id} data-dragging={dragged?.id === task.id}
       onDragStart={event => {
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', String(task.id));
@@ -115,6 +115,7 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, on
           {task.viewed_at===null && <span className="new-task">NEW</span>}
           {!controls && <span className={'priority '+task.priority}>{task.priority}</span>}
           {task.status === 'waiting' && <span className="badge amber">회신 대기</span>}
+          {task.flags?.imminent && <span className="deadline-alert">마감 임박 · {Math.ceil((Date.parse(task.due_at)-Date.now())/60000)}분 남음</span>}
           {task.flags?.reply && <span className="reply-flag">답장 필요</span>}
           {task.suggestionCount > 0 && <span className="badge amber">분류 제안 {task.suggestionCount}</span>}
         </span>

@@ -55,6 +55,7 @@ export function prepareTasks(tasks,data,now=new Date()) {
     });
     const flags={
       unread:t.viewed_at===null, urgent:open && ['P0','P1'].includes(t.priority),
+      imminent:open && due>=now && due-now<=3*60*60*1000,
       overdue:open && due<now, today:open && due>=now && due<tomorrow,
       soon:open && due>=tomorrow && due<weekEnd, undated:open && !t.due_at,
       reply:needsReply.has(t.id), quick:open && t.priority_result?.quick_win,
