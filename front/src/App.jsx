@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BoardHeader, Backlog } from "./Boards";
+import { BoardHeader, Backlog, period } from "./Boards";
 import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
@@ -72,6 +72,7 @@ export default function App() {
   const allTasks = data.tasks.filter(t=>!t.merged_into).map(t=>({...t,labels:data.classification.assignments.filter(a=>a.task_id===t.id).map(a=>data.classification.labels.find(l=>l.id===a.label_id)).filter(Boolean),suggestionCount:data.classification.suggestions.filter(s=>s.task_id===t.id).length}));
   const canonicalTasks = allTasks.filter(t=>!t.archived_board_id);
   const archived = allTasks.filter(t=>t.archived_board_id);
+  const [transfer,setTransfer] = useState(null);
   const currentBoard = data.boards.find(b=>!b.closed_at);
   const createBoard = async (name,current_id,dates) => {
     const ok = await act(()=>api('/boards',{method:'POST',body:{name,current_id,...dates}}),'새 보드를 생성했습니다.');
@@ -85,6 +86,21 @@ export default function App() {
     }
     return ok;
   };
+  async function confirmTransfer() {
+    const {task,status,target} = transfer;
+    const ok = await act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{
+      expected_version:task.version,status,target_board_id:target.id
+    }}), `${target.name} 보드의 ‘${labels[status]}’ 상태로 이동했습니다.`);
+    if (!ok) return;
+    setTransfer(null);
+    setQuery('');
+    setTagFilters([]);
+    setPendingOnly(false);
+    setProjectFilter('');
+    setFilter(status==='cancelled'?'cancelled':'board');
+    setBoardTaskId(task.id);
+    setPage('tasks');
+  }
   const openTasks = canonicalTasks.filter(t => !['done','cancelled'].includes(t.status));
   const visibleTasks = sortTasks(canonicalTasks.filter(t => matchesTask(t, filter, query)&&(!projectFilter||t.labels.some(l=>l.id===projectFilter))&&matchesTags(t.labels,tagFilters,tagMatch)&&(!pendingOnly||t.suggestionCount>0)), data.mails, sortOrder);
   const waiting = data.workflows.filter(w => w.status === 'waiting_user');
@@ -96,7 +112,9 @@ export default function App() {
     const sourceIds = data.tasks.filter(t=>t.id===detailTask.id||t.merged_into===detailTask.id).map(t=>t.id);
     const sourceMails = [...new Set(data.tasks.filter(t=>sourceIds.includes(t.id)).map(t=>t.mail_id))];
     return <div key={detailTask.id} className="task-detail-sections">
-      <section className="workspace-section"><h2>업무 관리</h2><TaskDetail task={detailTask} data={data} act={act} busy={busy}/></section>
+      <section className="workspace-section"><h2>업무 관리</h2><TaskDetail task={detailTask}
+        onTransfer={status=>{setError('');setTransfer({task:detailTask,status,target:currentBoard,
+          source:data.boards.find(b=>b.id===detailTask.archived_board_id)});}} data={data} act={act} busy={busy}/></section>
       <Classifications task={detailTask} catalog={data.classification} act={act} busy={busy}/>
       <details className="workspace-section"><summary>관련 메일 · {sourceMails.length}</summary>{sourceMails.map(id=><MailDetail key={id} id={id} act={act} busy={busy}/>)}</details>
       <details className="workspace-section"><summary>질문 · 답변 · 답장 · {data.workflows.filter(w=>w.items?.some(i=>sourceIds.includes(i.task_id))).length}{data.workflows.some(w=>w.items?.some(i=>sourceIds.includes(i.task_id))&&['waiting_user','draft_ready'].includes(w.status))?' · 확인 필요':''}</summary>{data.workflows.filter(w=>w.items?.some(i=>sourceIds.includes(i.task_id))).map(w=><div className="related-workflow" key={w.id}>
@@ -124,7 +142,7 @@ export default function App() {
         <div className="demo-note"><span><Sparkles size={16}/>로컬 MVP</span> 목업 Agent가 분석하고, 승인한 답장은 로컬 발신함에 저장됩니다. 외부 메일은 발송하지 않습니다.</div>
         {page === 'tasks' && <>
           {currentBoard && <BoardHeader board={currentBoard}
-            saveSchedule={(id,body)=>act(()=>api(`/boards/${id}/schedule`,{method:'PATCH',body}),'일정을 저장했습니다.')} tasks={canonicalTasks} busy={busy} create={createBoard}/>}
+            saveBoard={(id,body)=>act(()=>api(`/boards/${id}`,{method:'PATCH',body}),'보드 정보를 저장했습니다.')} tasks={canonicalTasks} busy={busy} create={createBoard}/>}
           <section className="stats-grid">
             <Stat title="진행할 업무" value={openTasks.length} icon={Layers3} note="메일에서 추출한 업무"/>
             <Stat title="먼저 확인할 업무" value={openTasks.filter(t => ['P0','P1'].includes(t.priority)).length} icon={Zap} note="P0 · P1 우선순위" tone="amber"/>
@@ -164,6 +182,25 @@ export default function App() {
       <p>{labels[selected.status]||selected.status} · {fmt(selected.created_at)}</p>
       <pre className="mail-body">{selected.snapshot.body}</pre>
       <button className="secondary" onClick={()=>setSelected({kind:'workflow',id:selected.workflow_id})}>관련 답장 보기</button>
+    </Modal>}
+    {transfer && <Modal title="현재 보드로 이동할까요?" onClose={()=>{if(!busy)setTransfer(null);}}>
+      <div className="transfer-info">
+        <strong>{transfer.task.content}</strong>
+        <div>이전 보드 · #{transfer.source.id}<h3>{transfer.source.name}</h3>{period(transfer.source)}</div>
+        <div className="destination">현재 열린 보드 · #{transfer.target.id}<h3>{transfer.target.name}</h3>
+          {period(transfer.target)}
+          {transfer.target.description && <p className="board-description">{transfer.target.description}</p>}
+        </div>
+        <strong>완료 → {labels[transfer.status]}</strong>
+        <p>확인하면 이전 보드의 완료 목록에서 빠지고 현재 보드에서 열립니다. 태그와 메모는 유지되며 보드 필터는 초기화됩니다.</p>
+        {currentBoard?.id!==transfer.target.id ? <p role="alert">현재 보드가 바뀌었습니다. 취소 후 다시 선택해 주세요.</p> :
+          error && <p role="alert">{error}</p>}
+        <div className="cycle-actions">
+          <button className="secondary" disabled={busy} onClick={()=>setTransfer(null)}>취소</button>
+          <button className="primary" disabled={busy || currentBoard?.id!==transfer.target.id}
+            onClick={confirmTransfer}>현재 보드로 이동</button>
+        </div>
+      </div>
     </Modal>}
     {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}><Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
     {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
@@ -207,7 +244,7 @@ function Composer({busy,act,onDone}) {
   const submit=()=>act(async()=>{await api('/demo/ingest',{method:'POST',body:{...sample,external_mail_id:crypto.randomUUID(),received_at:new Date().toISOString()}});onDone();},'메일이 도착했습니다. 분석을 시작합니다.');
   return <>{loadError&&<div role="alert" className="error">{loadError}</div>}<p className="subtle">시나리오를 골라 메일 수신부터 답장까지 체험해 보세요.</p><div className="sample-grid">{samples.map(s=><button className={sample?.external_mail_id===s.external_mail_id?'selected':''} key={s.external_mail_id} onClick={()=>{setSample({...s});setCustom(false);}}><Mail size={16}/>{s.subject}</button>)}</div>{sample&&<div className="form"><label>발신자<input value={sample.sender.email} onChange={e=>setSample({...sample,sender:{...sample.sender,email:e.target.value}})}/></label><label>제목<input value={sample.subject} onChange={e=>{setCustom(true);setSample({...sample,subject:e.target.value});}}/></label><label>본문<textarea rows={5} value={sample.body} onChange={e=>{setCustom(true);setSample({...sample,body:e.target.value});}}/></label><p className="hint">{custom?'목업은 줄마다 업무를 만들고 키워드로 분류합니다. 실제 AI 분석은 Agent 연결 후 가능합니다.':'한 메일에 여러 업무가 있으면 각각 카드로 생성됩니다.'}</p><button className="primary" disabled={busy} onClick={submit}><ArrowDownLeft size={16}/> 메일 수신 테스트</button></div>}</>;
 }
-function TaskDetail({task,data,act,busy,onWorkflow,onMail}) {
+function TaskDetail({task,data,act,busy,onTransfer,onWorkflow,onMail}) {
   const [content,setContent]=useState(task.content),[priority,setPriority]=useState(task.priority),[reason,setReason]=useState('');
   const previousTask = useRef(task);
   useEffect(()=>{
@@ -218,7 +255,7 @@ function TaskDetail({task,data,act,busy,onWorkflow,onMail}) {
   },[task.content,task.priority]);
   const wf=data.workflows.find(w=>w.mail_id===task.mail_id&&w.status!=='cancelled');
   const locked=taskLocked(task,data.workflows);
-  return <div className="form"><div className="detail-badges"><Priority value={task.priority}/><Badge>{labels[task.status]}</Badge>{task.priority_result.quick_win&&<Badge tone="green">빠른 처리</Badge>}</div><label>업무 내용<textarea rows={2} value={content} onChange={e=>setContent(e.target.value)}/></label><div className="field-row"><label>우선순위<select value={priority} onChange={e=>setPriority(e.target.value)}>{['P0','P1','P2','P3'].map(p=><option key={p}>{p}</option>)}</select></label><label>처리 상태<select disabled={busy||locked} value={task.status} onChange={e=>act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,status:e.target.value}}),'상태를 변경했습니다.')}>{['todo','in_progress','waiting','done','cancelled'].map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label></div>{priority!==task.priority&&<label>우선순위 변경 사유<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="변경하는 이유를 알려주세요"/></label>}<button className="secondary" disabled={busy||locked||(content===task.content&&priority===task.priority)} onClick={()=>act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,content,...(priority!==task.priority?{priority,override_reason:reason}:{})}}),'업무를 저장했습니다.')}>업무 수정 저장</button><details className="reason-box"><summary>분석 근거</summary><p>{task.priority_result.human_readable_reason}</p>{task.extraction.evidence.map((e,i)=><blockquote key={i}>“{e.quote}”</blockquote>)}<small>분석 당시 중요도: {task.extraction.importance} · 마감: {fmt(task.due_at)}</small></details>{onMail&&<button className="secondary" onClick={()=>onMail(task.mail_id)}><Mail size={16}/> 원본 메일 보기</button>}{wf&&onWorkflow&&<button className="primary" onClick={()=>onWorkflow(wf.id)}><MessageSquareText size={16}/> {labels[wf.status] || '답장 흐름 보기'}<ArrowRight size={16}/></button>}</div>;
+  return <div className="form"><div className="detail-badges"><Priority value={task.priority}/><Badge>{labels[task.status]}</Badge>{task.priority_result.quick_win&&<Badge tone="green">빠른 처리</Badge>}</div><label>업무 내용<textarea rows={2} value={content} onChange={e=>setContent(e.target.value)}/></label><div className="field-row"><label>우선순위<select value={priority} onChange={e=>setPriority(e.target.value)}>{['P0','P1','P2','P3'].map(p=><option key={p}>{p}</option>)}</select></label><label>처리 상태<select disabled={busy||locked} value={task.status} onChange={e=>task.archived_board_id ? onTransfer(e.target.value) : act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,status:e.target.value}}),'상태를 변경했습니다.')}>{['todo','in_progress','waiting','done','cancelled'].map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label></div>{priority!==task.priority&&<label>우선순위 변경 사유<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="변경하는 이유를 알려주세요"/></label>}<button className="secondary" disabled={busy||locked||(content===task.content&&priority===task.priority)} onClick={()=>act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,content,...(priority!==task.priority?{priority,override_reason:reason}:{})}}),'업무를 저장했습니다.')}>업무 수정 저장</button><details className="reason-box"><summary>분석 근거</summary><p>{task.priority_result.human_readable_reason}</p>{task.extraction.evidence.map((e,i)=><blockquote key={i}>“{e.quote}”</blockquote>)}<small>분석 당시 중요도: {task.extraction.importance} · 마감: {fmt(task.due_at)}</small></details>{onMail&&<button className="secondary" onClick={()=>onMail(task.mail_id)}><Mail size={16}/> 원본 메일 보기</button>}{wf&&onWorkflow&&<button className="primary" onClick={()=>onWorkflow(wf.id)}><MessageSquareText size={16}/> {labels[wf.status] || '답장 흐름 보기'}<ArrowRight size={16}/></button>}</div>;
 }
 function MailDetail({id,act,busy}) {
   const [mail,setMail]=useState(null),[loadError,setLoadError]=useState('');

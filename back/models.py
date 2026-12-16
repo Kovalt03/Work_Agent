@@ -73,6 +73,7 @@ class Mail(Strict):
 
 
 class TaskPatch(Strict):
+    target_board_id: int | None = Field(default=None, gt=0)
     expected_version: int
     content: str | None = Field(default=None, min_length=1, max_length=10000)
     priority: Literal['P0', 'P1', 'P2', 'P3'] | None = None
@@ -177,6 +178,18 @@ class BoardSchedule(Strict):
         return self
 
 
-class BoardCreate(BoardSchedule):
+class BoardDetails(BoardSchedule):
+    description: str = Field(default="", max_length=300)
     name: str = Field(min_length=1, max_length=80)
+
+
+    @field_validator('name')
+    @classmethod
+    def clean_name(cls, value):
+        if not value.strip():
+            raise ValueError('보드 이름을 입력해 주세요.')
+        return value.strip()
+
+
+class BoardCreate(BoardDetails):
     current_id: int = Field(gt=0)

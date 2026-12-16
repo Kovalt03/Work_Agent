@@ -105,6 +105,9 @@ def initialize():
             )""")
             db.execute('CREATE UNIQUE INDEX one_active_board ON boards((1)) WHERE closed_at IS NULL')
             db.execute('INSERT INTO schema_version VALUES(8)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=9').fetchone():
+            db.execute("ALTER TABLE boards ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            db.execute('INSERT INTO schema_version VALUES(9)')
 
 
 def enqueue(db, kind, entity_id, payload):

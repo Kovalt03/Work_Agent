@@ -291,7 +291,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==8
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==9
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -315,8 +315,12 @@ def test_board_rollover_and_reopening(client, mail):
     assert {t['status'] for t in result['items'] if not t['archived_board_id']} == {'todo','in_progress','waiting'}
     archived, = [t for t in result['items'] if t['archived_board_id']]
     assert archived['archived_board_id'] == first
-    reopened = client.patch('/api/tasks/'+archived['id'], json={
-        'expected_version':archived['version'], 'status':'todo'}).json()
+    path = '/api/tasks/'+archived['id']
+    change = {'expected_version':archived['version'], 'status':'todo'}
+    assert client.patch(path, json=change).status_code == 409
+    assert client.patch(path, json={**change,'target_board_id':second}).status_code == 409
+    reopened = client.patch(path, json={**change,'target_board_id':result['boards'][0]['id']}).json()
+    assert reopened['status'] == 'todo'
     assert reopened['archived_board_id'] is None
 
 
@@ -336,3 +340,15 @@ def test_board_schedule_and_single_active_board(client):
     assert new['closed_at'] is None and old['closed_at'] == new['created_at']
     assert new['start_date'] == dates['start_date']
     assert client.patch(path, json=dates).status_code == 409
+
+
+def test_board_details(client):
+    first = client.get('/api/tasks').json()['boards'][0]['id']
+    path = f'/api/boards/{first}'
+    details = {'name':' 새 이름 ', 'description':'이번 주 목표'}
+    assert client.patch(path, json={**details,'name':' '}).status_code == 422
+    assert client.patch(path, json={**details,'description':'a'*301}).status_code == 422
+    assert client.patch(path, json=details).json()['name'] == '새 이름'
+    assert client.post('/api/boards', json={**details,'current_id':first}).status_code == 201
+    assert client.patch(path, json=details).status_code == 409
+    assert all(b['description']=='이번 주 목표' for b in client.get('/api/tasks').json()['boards'])

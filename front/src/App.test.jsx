@@ -29,6 +29,8 @@ beforeEach(() => {
     requests.push({path,method:options.method||'GET',body});
     let data;
     if(path==='/tasks')data={items:boardTasks,boards};
+    else if(path==='/tasks/t1'){data={...task,status:body.status,archived_board_id:null};boardTasks=[data];}
+    else if(path==='/boards/1'){data={...boards[0],...body};boards=[data];}
     else if(path==='/boards'){
       boardTasks=boardTasks.map(t=>t.status==='done'?{...t,archived_board_id:1}:t);
       data={id:2,name:body.name};boards=[data,...boards.map(b=>({...b,closed_at:'2026-01-31'}))];
@@ -155,7 +157,7 @@ test('new board keeps open tasks and backlog searches completed tasks by previou
   await user.clear(search);
   await user.type(search,'결산');
   expect(screen.getByText('지난달 결산')).toBeTruthy();
-  expect(requests.find(r=>r.path==='/boards').body).toEqual({name:'이번 달',current_id:1,start_date:'2026-02-01',end_date:'2026-02-28'});
+  expect(requests.find(r=>r.path==='/boards').body).toEqual({name:'이번 달',description:'',current_id:1,start_date:'2026-02-01',end_date:'2026-02-28'});
 });
 
 test('mailbox switches folders and opens the delivery snapshot',async()=>{
@@ -170,4 +172,37 @@ test('mailbox switches folders and opens the delivery snapshot',async()=>{
   await user.type(screen.getByLabelText('메일 검색'),'recipient');
   await user.click(screen.getByText('발송 제목'));
   expect(within(screen.getByRole('dialog')).getByText('발송 원문')).toBeTruthy();
+});
+
+test('archived task waits for confirmation and opens on active board despite previous filter',async()=>{
+  boards=[{id:2,name:'현재 주간',description:'배포 준비'}, {...boards[0],closed_at:'2026-01-31'}];
+  boardTasks=[{...task,status:'done',archived_board_id:1}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByText('완료됨'));
+  await user.click(screen.getByRole('button',{name:/백로그/}));
+  await user.click(screen.getByText(task.content));
+  await user.selectOptions(screen.getByLabelText('처리 상태'),'todo');
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getByText('현재 주간')).toBeTruthy();
+  expect(dialog.getByText('첫 보드')).toBeTruthy();
+  await user.click(dialog.getByText('취소'));
+  expect(requests.some(r=>r.path==='/tasks/t1')).toBe(false);
+  expect(screen.getByLabelText('처리 상태').value).toBe('done');
+  await user.selectOptions(screen.getByLabelText('처리 상태'),'todo');
+  await user.click(screen.getByText('현재 보드로 이동'));
+  expect(requests.find(r=>r.path==='/tasks/t1').body.target_board_id).toBe(2);
+  expect(await screen.findByRole('button',{name:/P2 일정 문의 답장 할 일/})).toBeTruthy();
+});
+
+test('active board name and description are editable',async()=>{
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByText('보드 수정'));
+  await user.clear(screen.getByLabelText('보드 이름'));
+  await user.type(screen.getByLabelText('보드 이름'),'운영팀');
+  await user.type(screen.getByLabelText('보드 설명'),'주간 정리');
+  await user.click(screen.getByText('변경 저장'));
+  expect(await screen.findByText('운영팀')).toBeTruthy();
+  expect(screen.getByText('주간 정리')).toBeTruthy();
 });

@@ -117,6 +117,10 @@ def update_task(task_id, patch):
         check_version(task['version'], patch.expected_version)
         if task_locked(db, task_id):
             fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
+        target = changes.pop('target_board_id', None)
+        if task['archived_board_id'] and patch.status and patch.status != 'done':
+            if not db.execute('SELECT 1 FROM boards WHERE id=? AND closed_at IS NULL', (target,)).fetchone():
+                fail(409, 'BOARD_CHANGED', '현재 보드를 다시 확인한 뒤 이동해 주세요.')
         reason = changes.pop('override_reason', None)
         changes.pop('expected_version')
         if not changes or any(v is None for k, v in changes.items() if k != 'due_at'):

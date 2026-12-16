@@ -90,3 +90,11 @@ article.task-card{padding:0;cursor:default;min-height:270px}article.task-card:ho
 .cycle-actions,.cycle-header form label {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cycle-header form label {font-size:13px;max-width:100%}
 .cycle-header form [role=alert] {color:#a32c22}
+.cycle-header>div {min-width:0}
+.cycle-header textarea {flex-basis:100%;min-width:0;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:9px;font:inherit}
+.board-description {white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin:9px 0 0}
+.transfer-info {display:grid;gap:14px;overflow-wrap:anywhere;line-height:1.55}
+.transfer-info>div:not(.cycle-actions) {padding:14px;background:#f4f6f7;border-radius:12px;font-size:13px}
+.transfer-info>div.destination {background:#eaf5ee;color:#24553b}
+.transfer-info h3,.transfer-info>p {margin:4px 0}
+.transfer-info .cycle-actions {justify-content:flex-end}
