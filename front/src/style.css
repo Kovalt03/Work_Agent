@@ -44,3 +44,30 @@ article.task-card{padding:0;cursor:default;min-height:270px}article.task-card:ho
 .board-tag-list button {background:white;color:#41583e;border:1px solid var(--line);border-radius:20px;padding:7px 13px;font-size:13px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
 .board-tag-list button:hover {border-color:#436c42}
 .board-tag-list button[aria-pressed=true] {background:#325835;color:white;border-color:#325835}
+
+.orbit-board {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;min-width:0}
+.orbit-lane {--accent:#66758a;min-width:0;min-height:310px;padding:12px;border-radius:14px;background:#f2f4f7}
+.orbit-lane.in_progress {--accent:#396abc;background:#eef4fd}
+.orbit-lane.done {--accent:#317859;background:#edf6ef}
+.orbit-lane[data-target=true] {outline:2px dashed var(--accent);outline-offset:-3px}
+.orbit-lane h3 {display:flex;align-items:center;gap:8px;margin:4px 3px 15px;font-size:15px;color:#253349}
+.orbit-lane h3::before {content:"";width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.orbit-lane h3 span {margin-left:auto;background:white;color:var(--accent);font-size:12px;padding:3px 8px;border-radius:10px}
+.orbit-lane>p {border:1px dashed #acbaca;border-radius:10px;padding:24px 4px;text-align:center;font-size:13px;color:#526478}
+.orbit-card {margin-bottom:10px;background:white;border:1px solid #dde4ea;border-radius:10px;box-shadow:0 2px 4px #1c344009;overflow-wrap:anywhere}
+.orbit-card:hover,.orbit-card[data-active=true] {border-color:var(--accent,#61768a);box-shadow:0 3px 10px #193a5114}
+.orbit-card[data-dragging=true] {opacity:.5}
+.orbit-open {display:grid;gap:10px;width:100%;padding:13px;background:none;border:0;text-align:left;color:#24334a;line-height:1.5;font-size:14px;white-space:normal}
+.orbit-card[draggable=true] .orbit-open {cursor:grab}
+.orbit-meta,.orbit-card footer {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.orbit-meta .classification-chip {max-width:100%;white-space:normal}
+.orbit-card footer {justify-content:space-between;margin:0 12px;padding:9px 0;border-top:1px solid #edf0f3;color:#5d6e80}
+.orbit-card select {background:#f4f6f8;border:0;border-radius:6px;color:#33485c;padding:6px;font-size:12px;cursor:pointer}
+.orbit-excluded {grid-column:1/-1}
+@media(max-width:1350px){.has-detail .orbit-board {grid-template-columns:1fr}}
+@media(max-width:780px){.orbit-board {grid-template-columns:1fr}.orbit-lane {min-height:130px}}
+.orbit-help {grid-column:1/-1;color:#536577;line-height:1.6}
+.orbit-priorities {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:12px}
+.orbit-priorities .priority {display:grid;place-items:center;width:auto;padding:8px 0;border-radius:7px}
+.orbit-board [data-priority-target=false] {outline:1px dashed var(--accent)}
+.orbit-board [data-priority-target=true] {outline:3px solid var(--accent);box-shadow:0 3px 12px #25334926}

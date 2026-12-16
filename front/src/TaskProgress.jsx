@@ -11,7 +11,7 @@ const dateLabel = value => value ? new Date(value).toLocaleString('ko-KR', {
 }) : '—';
 
 export function matchesTask(task, filter, query) {
-  const statusMatch = filter === 'all' ||
+  const statusMatch = (filter === 'board' && task.status !== 'cancelled') || filter === 'all' ||
     (filter === 'open' && !terminal.includes(task.status)) ||
     (filter === 'quick' && !terminal.includes(task.status) && task.priority_result.quick_win) ||
     task.status === filter;

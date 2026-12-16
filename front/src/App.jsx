@@ -16,6 +16,10 @@ const Badge = ({children, tone = ''}) => <span className={`badge ${tone}`}>{chil
 const Priority = ({value}) => <span className={`priority ${value}`}>{value}</span>;
 const Empty = ({title, description, icon: Icon = Inbox}) => <div className="empty"><Icon size={36}/><h3>{title}</h3><p>{description}</p></div>;
 
+function taskLocked(task, workflows) {
+  return workflows.some(w=>w.items?.some(i=>i.task_id===task.id)&&['queued_send','sending','send_unknown'].includes(w.status));
+}
+
 export default function App() {
   const [boardTaskId, setBoardTaskId] = useState(null);
   const [page, setPage] = useState('tasks');
@@ -30,7 +34,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('open');
+  const [filter, setFilter] = useState('board');
   const [selected, setSelected] = useState(null);
   const [composer, setComposer] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(new URLSearchParams(window.location.search).has('notifications'));
@@ -110,13 +114,21 @@ export default function App() {
           </section>
           <details className="board-progress"><summary>전체 업무 진행 현황</summary><TaskStatusSummary tasks={canonicalTasks} onFilter={setFilter}/></details>
           <div className="section-heading"><div><h2>나의 업무 <span>{openTasks.length}</span></h2><p>원하는 기준으로 정렬하고 업무를 확인하세요.</p></div><button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button></div>
-          <div className="toolbar"><div className="tabs">{[['open','미완료'],['todo','할 일'],['in_progress','진행 중'],['waiting','회신 대기'],['done','완료됨'],['quick','빠른 처리'],['cancelled','제외'],['all','전체']].map(([id,label]) => <button key={id} className={filter === id ? 'selected' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><div className="task-toolbar-controls"><SearchBox query={query} setQuery={setQuery}/></div></div>
+          <div className="toolbar"><div className="tabs">{[['board','보드'],['open','미완료'],['todo','할 일'],['in_progress','진행 중'],['waiting','회신 대기'],['done','완료됨'],['quick','빠른 처리'],['cancelled','제외'],['all','전체']].map(([id,label]) => <button key={id} className={filter === id ? 'selected' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><div className="task-toolbar-controls"><SearchBox query={query} setQuery={setQuery}/></div></div>
           <TagLibrary catalog={data.classification} act={act} busy={busy}/>
           <div className="classification-filters"><label>프로젝트<select aria-label="프로젝트 필터" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}><option value="">전체 프로젝트</option>{data.classification.labels.filter(l=>l.kind==='project').map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label className="pending-filter"><input type="checkbox" checked={pendingOnly} onChange={e=>setPendingOnly(e.target.checked)}/>분류 확인 필요</label>{(projectFilter||tagFilters.length>0||pendingOnly)&&<button className="quiet" onClick={()=>{setProjectFilter('');setTagFilters([]);setPendingOnly(false);}}>분류 필터 초기화</button>}
             <TagFilter labels={data.classification.labels.filter(l=>l.kind==='tag')}
               selected={tagFilters} onChange={setTagFilters} mode={tagMatch} onModeChange={setTagMatch}/>
           </div>
-          {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard tasks={visibleTasks} sortOrder={sortOrder} setSortOrder={setSortOrder} activeId={data.tasks.find(t=>t.id===boardTaskId)?.merged_into||boardTaskId} onOpen={setBoardTaskId} renderDetail={renderTaskPanel}/>}
+          {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard tasks={visibleTasks}
+            canMove={task => !busy && !taskLocked(task, data.workflows)}
+            onPriority={(task,priority) => act(() => api(`/tasks/${task.id}`, {
+              method:'PATCH', body:{expected_version:task.version, priority,
+                override_reason:`보드에서 드래그로 우선순위 변경 (${task.priority} → ${priority})`}
+            }), `우선순위를 ${priority}로 변경했습니다.`)}
+            onMove={(task,status) => act(() => api(`/tasks/${task.id}`, {
+              method:'PATCH', body:{expected_version:task.version,status}
+            }), '상태를 변경했습니다.')} sortOrder={sortOrder} setSortOrder={setSortOrder} activeId={data.tasks.find(t=>t.id===boardTaskId)?.merged_into||boardTaskId} onOpen={setBoardTaskId} renderDetail={renderTaskPanel}/>}
 
         </>}
         {page === 'mails' && <><div className="toolbar"><h2>받은 메일 <span>{data.mails.length}</span></h2><SearchBox query={query} setQuery={setQuery}/></div><div className="list-panel">{data.mails.filter(m => (m.subject+m.sender.name).includes(query)).map(m => <button className="mail-row" key={m.id} onClick={() => setSelected({kind:'mail',id:m.id})}><span className="mail-icon"><Mail size={21}/></span><div><strong>{m.subject || '(제목 없음)'}</strong><p>{m.sender.name} · {m.sender.email}</p></div><Badge tone={m.analysis_status === 'failed' ? 'red' : ''}>{labels[m.analysis_status]}</Badge><time>{fmt(m.received_at)}</time><ChevronRight size={18}/></button>)}</div>{!data.mails.length && <Empty title="메일함이 비어 있어요" description="테스트 메일을 추가해 첫 업무를 만들어 보세요."/>}</>}
@@ -178,7 +190,7 @@ function TaskDetail({task,data,act,busy,onWorkflow,onMail}) {
     previousTask.current=task;
   },[task.content,task.priority]);
   const wf=data.workflows.find(w=>w.mail_id===task.mail_id&&w.status!=='cancelled');
-  const locked=data.workflows.some(w=>w.items?.some(i=>i.task_id===task.id)&&['queued_send','sending','send_unknown'].includes(w.status));
+  const locked=taskLocked(task,data.workflows);
   return <div className="form"><div className="detail-badges"><Priority value={task.priority}/><Badge>{labels[task.status]}</Badge>{task.priority_result.quick_win&&<Badge tone="green">빠른 처리</Badge>}</div><label>업무 내용<textarea rows={2} value={content} onChange={e=>setContent(e.target.value)}/></label><div className="field-row"><label>우선순위<select value={priority} onChange={e=>setPriority(e.target.value)}>{['P0','P1','P2','P3'].map(p=><option key={p}>{p}</option>)}</select></label><label>처리 상태<select disabled={busy||locked} value={task.status} onChange={e=>act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,status:e.target.value}}),'상태를 변경했습니다.')}>{['todo','in_progress','waiting','done','cancelled'].map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label></div>{priority!==task.priority&&<label>우선순위 변경 사유<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="변경하는 이유를 알려주세요"/></label>}<button className="secondary" disabled={busy||locked||(content===task.content&&priority===task.priority)} onClick={()=>act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{expected_version:task.version,content,...(priority!==task.priority?{priority,override_reason:reason}:{})}}),'업무를 저장했습니다.')}>업무 수정 저장</button><details className="reason-box"><summary>분석 근거</summary><p>{task.priority_result.human_readable_reason}</p>{task.extraction.evidence.map((e,i)=><blockquote key={i}>“{e.quote}”</blockquote>)}<small>분석 당시 중요도: {task.extraction.importance} · 마감: {fmt(task.due_at)}</small></details>{onMail&&<button className="secondary" onClick={()=>onMail(task.mail_id)}><Mail size={16}/> 원본 메일 보기</button>}{wf&&onWorkflow&&<button className="primary" onClick={()=>onWorkflow(wf.id)}><MessageSquareText size={16}/> {labels[wf.status] || '답장 흐름 보기'}<ArrowRight size={16}/></button>}</div>;
 }
 function MailDetail({id,act,busy}) {
