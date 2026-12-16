@@ -7,9 +7,9 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from . import config, service, push, task_relations, classification
+from . import config, service, push, classification
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import ClassificationAssignment, ClassificationReview, TaskLinkRequest, TaskMergeRequest, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -132,6 +132,23 @@ def classifications():
     return classification.catalog()
 
 
+@app.post('/api/classifications')
+def create_classification(request: ClassificationAssignment):
+    with connection(True) as db:
+        label = classification.create_label(db, request.kind, request.name)
+        classification.migrate_suggestions(db)
+        return label
+
+
+@app.post('/api/tasks/{tid}/classifications/batch')
+def assign_classifications(tid: str, request: ClassificationBatch):
+    with connection(True) as db:
+        labels = [service.row(db, 'classification_labels', lid) for lid in request.label_ids]
+        for label in labels:
+            classification.assign(db, tid, label['kind'], label['name'])
+        return {'assigned': len(labels)}
+
+
 @app.post('/api/tasks/{tid}/classifications')
 def assign_classification(tid: str, request: ClassificationAssignment):
     with connection(True) as db:
@@ -141,7 +158,8 @@ def assign_classification(tid: str, request: ClassificationAssignment):
 @app.delete('/api/tasks/{tid}/classifications/{label_id}')
 def remove_classification(tid: str, label_id: str):
     with connection(True) as db:
-        task_relations.active(db,tid)
+        task = service.row(db, 'tasks', tid)
+        if task['merged_into']: service.fail(409, 'MERGED_TASK', '대표 업무에서 변경해 주세요.')
         db.execute('DELETE FROM task_classifications WHERE task_id=? AND label_id=?',(tid,label_id))
     return {'removed':True}
 
@@ -149,34 +167,6 @@ def remove_classification(tid: str, label_id: str):
 @app.post('/api/classification-suggestions/{sid}/review')
 def review_classification(sid: str, request: ClassificationReview):
     return classification.review(sid,request)
-
-
-@app.get('/api/task-links')
-def task_links():
-    with connection() as db:
-        return {'items': [dict(r) for r in db.execute('SELECT * FROM task_links ORDER BY created_at,id')]}
-
-
-@app.post('/api/task-links')
-def task_link_create(request: TaskLinkRequest):
-    return task_relations.link(request)
-
-
-@app.delete('/api/task-links/{lid}')
-def task_link_delete(lid: str):
-    with connection(True) as db:
-        db.execute('DELETE FROM task_links WHERE id=?', (lid,))
-    return {'deleted': True}
-
-
-@app.post('/api/task-merges/preview')
-def merge_preview(request: TaskMergeRequest):
-    return task_relations.merge(request, preview=True)
-
-
-@app.post('/api/task-merges')
-def merge_tasks(request: TaskMergeRequest):
-    return task_relations.merge(request)
 
 
 @app.patch('/api/tasks/{tid}')
@@ -203,7 +193,8 @@ def task_history(tid: str):
 @app.post('/api/tasks/{tid}/notes', status_code=201)
 def task_note(tid: str, request: TaskNote):
     with connection(True) as db:
-        task_relations.active(db, tid)
+        task = service.row(db, 'tasks', tid)
+        if task['merged_into']: service.fail(409, 'MERGED_TASK', '대표 업무에서 변경해 주세요.')
         note = {'id': uid(), 'task_id': tid, 'content': request.content, 'created_at': now()}
         db.execute('INSERT INTO task_notes VALUES(?,?,?,?)', tuple(note.values()))
         return {**note, 'kind': 'note'}

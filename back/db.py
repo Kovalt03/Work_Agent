@@ -78,6 +78,11 @@ def initialize():
             from .classification import migrate_suggestions
             migrate_suggestions(db)
             db.execute('INSERT INTO schema_version VALUES(5)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=6').fetchone():
+            db.execute("""UPDATE classification_suggestions SET state='rejected'
+                WHERE kind='tag' AND state='pending' AND NOT EXISTS
+                (SELECT 1 FROM classification_labels l WHERE l.kind='tag' AND l.normalized=classification_suggestions.normalized)""")
+            db.execute('INSERT INTO schema_version VALUES(6)')
 
 
 def enqueue(db, kind, entity_id, payload):

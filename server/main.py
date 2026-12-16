@@ -50,6 +50,11 @@ def analyze(request):
             'estimated_duration': 2 if quick else 30,
             'evidence': [{'field': 'content', 'quote': line, 'source': 'body'}],
         }
+        extraction['classification_suggestions'] = [
+            {'kind': 'tag', 'name': tag['name'], 'evidence': line if tag['name'].casefold() in line.casefold() else mail['subject']}
+            for tag in request.get('available_tags', [])
+            if tag['name'].casefold() in (mail['subject'] + ' ' + line).casefold()
+        ][:6]
         result = {'priority': priority, 'urgency': 'high' if urgent or due else 'low',
                   'deadline_urgency': 'imminent' if due else 'none', 'overdue': False,
                   'service_class': 'expedite' if urgent else ('fixed_date' if due else 'standard'),

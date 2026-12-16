@@ -62,6 +62,7 @@ def prepare(db, job):
         mail = row(db, 'mails', job['entity_id'])
         payload = {'job_id': job['id'], 'analysis_run_id': job['run_id'],
                    'reference_time': data['reference_time'], 'mail': {'id': mail['id'], **json.loads(mail['payload'])}}
+        payload['available_tags'] = [dict(r) for r in db.execute("SELECT id,name FROM classification_labels WHERE kind='tag' ORDER BY name")]
         db.execute('INSERT INTO analysis_runs VALUES(?,?,?,?,?,?,?)',
                    (job['run_id'], job['id'], mail['id'], 'running', None, None, now()))
         db.execute("UPDATE mails SET status='running' WHERE id=?", (mail['id'],))

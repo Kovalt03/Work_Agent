@@ -26,7 +26,6 @@ beforeEach(() => {
     let data;
     if(path==='/tasks')data={items:[task]};
     else if(path==='/classifications')data={labels:[],assignments:[],suggestions:[]};
-    else if(path==='/task-links')data={items:[]};
     else if(path==='/mails')data={items:[mail]};
     else if(path==='/mails/m1')data={...mail,analyses:[]};
     else if(path==='/tasks/t1/history')data={items:[]};
@@ -110,15 +109,19 @@ test('board opens inline task management without a modal',async()=>{
   await user.click(await screen.findByRole('button',{name:/P2 일정 문의 답장 할 일/}));
   const panel=screen.getByRole('complementary',{name:'업무 상세 패널'});
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(within(panel).getByText('관련 메일 · 1').closest('details').open).toBe(false);
+  await user.click(within(panel).getByText('관련 메일 · 1'));
   expect(await within(panel).findByText('일정을 알려주세요')).toBeTruthy();
+  await user.click(within(panel).getByText(/질문 · 답변 · 답장 ·/));
   expect(within(panel).getByLabelText('답장 내용').value).toBe('화요일 오후 2시 가능합니다.');
   expect(within(panel).getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
 });
 
-test('direct task links restore the page and unknown tasks show a useful empty state',async()=>{
+test('old detail URLs fall back to the board without removed navigation or controls',async()=>{
   window.history.replaceState({}, '', '/#/tasks/missing');
   render(<App/>);
-  expect(await screen.findByText('업무를 찾을 수 없습니다')).toBeTruthy();
-  await userEvent.click(screen.getByRole('button',{name:/P2 할 일 일정 문의 답장/}));
-  expect(await screen.findByLabelText('업무 내용')).toBeTruthy();
+  await screen.findByText('일정 문의 답장');
+  expect(screen.queryByRole('button',{name:/업무 상세/})).toBeNull();
+  expect(screen.queryByRole('button',{name:'업무 연결'})).toBeNull();
+  expect(window.location.hash).toBe('');
 });
