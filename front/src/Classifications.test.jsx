@@ -36,3 +36,35 @@ test('new names require explicit kind selection and Escape closes results',async
   expect(fetch).toHaveBeenCalledWith('/api/tasks/1/classifications',expect.objectContaining({
     body:JSON.stringify({kind:'project',name:'기획'})}));
 });
+
+test('new card stages existing and new labels without writing before submit',async()=>{
+  const {CardForm}=await import('./CardDetail');
+  const save=vi.fn();
+  const user=userEvent.setup();
+  render(<CardForm task={{status:'todo'}} labels={[project]} save={save}/>);
+  await user.type(screen.getByLabelText('업무 제목'),'회의 준비');
+  const input=screen.getByLabelText('프로젝트 또는 업무 유형 검색');
+  await user.type(input,'올리{Enter}');
+  await user.type(input,'회의');
+  await user.click(screen.getByRole('option',{name:/업무 유형 회의/}));
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByText('업무 등록'));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({classifications:[
+    {kind:'project',name:'올리브영'},{kind:'tag',name:'회의'}]}));
+});
+
+test('board registration rejects same-kind duplicates but allows a distinct kind',async()=>{
+  const {AddLabel}=await import('./TagPicker');
+  const user=userEvent.setup();
+  const act=vi.fn(async fn=>{await fn();return true;});
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({})})));
+  render(<AddLabel kind="project" labels={[project,tag]} act={act}/>);
+  await user.click(screen.getByText('프로젝트 추가'));
+  const input=screen.getByLabelText('새 프로젝트 이름');
+  await user.type(input,'#올리브영 ');
+  expect(screen.getByText('프로젝트 등록').disabled).toBe(true);
+  await user.clear(input);
+  await user.type(input,'Review{Enter}');
+  expect(fetch).toHaveBeenCalledWith('/api/classifications',expect.objectContaining({
+    body:JSON.stringify({kind:'project',name:'Review'})}));
+});

@@ -135,6 +135,14 @@ def initialize():
             if db.execute('PRAGMA foreign_key_check').fetchone():
                 raise RuntimeError('Invalid task references')
             db.execute('INSERT INTO schema_version VALUES(11)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=12').fetchone():
+            db.execute('ALTER TABLE tasks ADD COLUMN board_position INTEGER')
+            db.execute("""CREATE TRIGGER clear_board_position AFTER UPDATE OF status, priority ON tasks
+                WHEN OLD.board_position IS NOT NULL AND (NEW.priority != OLD.priority OR
+                  (NEW.status != OLD.status AND NOT (OLD.status IN ('waiting','in_progress')
+                    AND NEW.status IN ('waiting','in_progress'))))
+                BEGIN UPDATE tasks SET board_position=NULL WHERE id=NEW.id; END""")
+            db.execute('INSERT INTO schema_version VALUES(12)')
 
 
 def enqueue(db, kind, entity_id, payload):

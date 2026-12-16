@@ -2,7 +2,7 @@ import React,{useState} from 'react';
 import {CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
 import {api} from './api';
 import {taskStatuses} from './TaskProgress';
-import Classifications from './Classifications';
+import Classifications,{LabelPicker} from './Classifications';
 
 function localDate(value) {
   if(!value) return '';
@@ -10,7 +10,8 @@ function localDate(value) {
   return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 
-export function CardForm({task,save,cancel,busy}) {
+export function CardForm({task,save,cancel,busy,labels=[]}) {
+  const [selected,setSelected]=useState([]);
   const [title,setTitle]=useState(task.content||'');
   const [description,setDescription]=useState(task.description||'');
   const [priority,setPriority]=useState(task.priority||'P2');
@@ -30,11 +31,15 @@ export function CardForm({task,save,cancel,busy}) {
       if(status===task.status) delete fields.status;
       fields.expected_version=task.version;
     }
+    if(!task.id && selected.length)fields.classifications=selected.map(({kind,name})=>({kind,name}));
     save(fields);
   }
   return <form className="form card-fields" onSubmit={submit}>
     <label>업무 제목<input autoFocus required maxLength={10000} value={title} onChange={e=>setTitle(e.target.value)}/></label>
     <label>업무 내용<textarea rows={5} maxLength={10000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+    {!task.id && <LabelPicker labels={labels} selected={selected} busy={busy}
+      addLabel={label=>{setSelected(prev=>[...prev,label]);return true;}}
+      removeLabel={label=>setSelected(prev=>prev.filter(l=>l!==label))}/>}
     <div className="field-row">
       {!task.archived_board_id && <label>처리 상태<select value={status} onChange={e=>setStatus(e.target.value)}>
         {Object.entries(taskStatuses).filter(([id])=>task.id||['todo','in_progress','done'].includes(id))

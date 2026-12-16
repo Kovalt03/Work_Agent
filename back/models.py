@@ -76,7 +76,13 @@ class CardFields(Strict):
     description: str = Field(default='', max_length=10000)
 
 
+class ClassificationAssignment(Strict):
+    kind: Literal['tag','project']
+    name: str = Field(min_length=1,max_length=80)
+
+
 class NewCard(CardFields):
+    classifications: list[ClassificationAssignment] = Field(default_factory=list, max_length=100)
     content: str = Field(min_length=1, max_length=10000)
     priority: Literal['P0','P1','P2','P3'] = 'P2'
     status: Literal['todo','in_progress','done'] = 'todo'
@@ -160,6 +166,13 @@ class Version(Strict):
     expected_version: int
 
 
+class BoardPosition(Version):
+    expected_position: int | None
+    priority: Literal['P0', 'P1', 'P2', 'P3']
+    anchor_id: str | None = None
+    side: Literal['before', 'after'] = 'after'
+
+
 class TaskNote(Strict):
     content: str = Field(min_length=1, max_length=5000)
 
@@ -170,11 +183,6 @@ class TaskNote(Strict):
         if not value:
             raise ValueError('진행 메모를 입력해 주세요.')
         return value
-
-
-class ClassificationAssignment(Strict):
-    kind: Literal['tag','project']
-    name: str = Field(min_length=1,max_length=80)
 
 
 class ClassificationReview(Strict):

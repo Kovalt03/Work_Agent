@@ -1,5 +1,7 @@
 import json
 import secrets
+from datetime import datetime
+from .models import TaskPatch
 from fastapi import HTTPException
 from .db import connection, digest, dump, enqueue, history, notify, now, uid
 
@@ -113,6 +115,43 @@ def progress_times(task, status, timestamp):
 def update_task(task_id, patch):
     with connection(True) as db:
         return apply_task_change(db, task_id, patch)
+
+
+def place_task(task_id, placement):
+    """Move relative to a card, preserving hidden cards and the scoring result."""
+    with connection(True) as db:
+        task = row(db, 'tasks', task_id)
+        check_version(task['version'], placement.expected_version)
+        if task['merged_into'] or task['archived_board_id'] or task['status'] == 'cancelled':
+            fail(409, 'INACTIVE_TASK', '현재 보드의 업무만 정렬할 수 있습니다.')
+        if task_locked(db, task_id):
+            fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 이동할 수 없습니다.')
+        if task['board_position'] != placement.expected_position:
+            fail(409, 'ORDER_CHANGED', '업무 순서가 변경되었습니다. 다시 확인해 주세요.')
+        lane = ('in_progress', 'waiting') if task['status'] in ('waiting', 'in_progress') else (task['status'],)*2
+        peers = db.execute("""SELECT id,board_position,due_at FROM tasks WHERE id != ?
+            AND priority=? AND status IN (?,?) AND merged_into IS NULL AND archived_board_id IS NULL""",
+            (task_id, placement.priority, *lane)).fetchall()
+
+        def sort_key(t):
+            due = datetime.fromisoformat(t['due_at'].replace('Z', '+00:00')).timestamp() if t['due_at'] else float('inf')
+            return (t['board_position'] is None, t['board_position'], due, t['id'])
+
+        peers.sort(key=sort_key)
+        ids = [t['id'] for t in peers]
+        index = len(ids) if placement.side == 'after' else 0
+        if placement.anchor_id is not None:
+            if placement.anchor_id not in ids:
+                fail(409, 'ORDER_CHANGED', '기준 업무의 위치가 변경되었습니다. 다시 확인해 주세요.')
+            index = ids.index(placement.anchor_id) + int(placement.side == 'after')
+        if task['priority'] != placement.priority:
+            apply_task_change(db, task_id, TaskPatch(expected_version=task['version'], priority=placement.priority,
+                override_reason=f"보드에서 우선순위 변경 ({task['priority']} → {placement.priority})"))
+        ids.insert(index, task_id)
+        # Layout alone must not invalidate pending mail drafts or change task versions.
+        db.executemany('UPDATE tasks SET board_position=? WHERE id=? AND board_position IS NOT ?',
+                       ((pos, tid, pos) for pos, tid in enumerate(ids, 1)))
+        return task_data(row(db, 'tasks', task_id))
 
 
 def apply_task_change(db, task_id, patch):

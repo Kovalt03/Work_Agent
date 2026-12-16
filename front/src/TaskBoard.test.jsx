@@ -45,10 +45,49 @@ test('same lane changes priority only, including empty levels, while crossing la
   drop(todo.getByText('P0'));
   expect(priority).toHaveBeenCalledWith(tasks[0],'P0');
   drop(screen.getByText('다른 업무'));
-  expect(priority).toHaveBeenCalledWith(tasks[0],'P3');
+  expect(priority).toHaveBeenCalledWith(tasks[0],'P3','second','before');
   drop(source);
   expect(move).not.toHaveBeenCalled();
   drop(within(screen.getByRole('region',{name:'Done'})).getByText('P0'));
   expect(move).toHaveBeenCalledWith(tasks[0],'done');
   expect(priority).toHaveBeenCalledTimes(2);
+});
+
+test('same level drop places the source below the target midpoint',()=>{
+  const priority=vi.fn();
+  const next={...tasks[0],id:'next',content:'두번째'};
+  render(<Kanban tasks={[tasks[0],next]} canMove={()=>true} onPriority={priority}/>);
+  const source=screen.getByText('업무 todo').closest('article');
+  const target=screen.getByText('두번째').closest('article');
+  target.getBoundingClientRect=()=>({top:30,height:100});
+  fireEvent.dragStart(source,{dataTransfer:{setData:vi.fn()}});
+  fireEvent(target,new MouseEvent('drop',{bubbles:true,clientY:100}));
+  expect(priority).toHaveBeenCalledWith(tasks[0],'P1','next','after');
+});
+
+test('wheel chooses priority and position and only applies on save',async()=>{
+  const {default:TaskOrder,orderedTasks}=await import('./TaskOrder');
+  const save=vi.fn();
+  const rows=orderedTasks([tasks[0],{...tasks[0],id:'other',priority:'P2'}]);
+  render(<TaskOrder task={rows[0]} tasks={rows} save={save}/>);
+  fireEvent.wheel(screen.getByLabelText('우선순위 구간'),{deltaY:100});
+  fireEvent.wheel(screen.getByText('P2 · 1 / 2'),{deltaY:100});
+  expect(screen.getByText('P2 · 2 / 2')).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('순서 저장'));
+  expect(save).toHaveBeenCalledWith(rows[0],'P2','other','after');
+});
+
+test('inline arrows use peers in the same group and priority changes target the top',()=>{
+  const priority=vi.fn(), arrange=vi.fn();
+  const other={...tasks[0],id:'other',content:'다음 업무',place:2};
+  const lower={...other,id:'third',content:'다른 구간',priority:'P2',place:1};
+  render(<Kanban tasks={[{...tasks[0],place:1},other,lower]} onArrange={arrange} onPriority={priority} canMove={()=>true}/>);
+  fireEvent.click(screen.getByLabelText('다음 업무 한 칸 위로'));
+  expect(priority).toHaveBeenCalledWith(other,'P1','todo','before');
+  expect(screen.getByLabelText('다음 업무 한 칸 아래로').disabled).toBe(true);
+  expect(screen.getByLabelText('다른 구간 한 칸 위로').disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('다음 업무 우선순위 변경'),{target:{value:'P3'}});
+  expect(priority).toHaveBeenCalledWith(other,'P3',undefined,'before');
+  expect(arrange).not.toHaveBeenCalled();
 });

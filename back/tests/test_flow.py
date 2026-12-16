@@ -300,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==11
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==12
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -445,3 +445,43 @@ def test_manual_card_and_comments(client):
     assert data['items'][0]['description']=='변경'
     assert [c['author'] for c in data['comments']]==['김민수','이서연']
     assert client.get('/api/mails').json()['items']==[]
+
+
+def test_card_classifications_are_saved_together(client):
+    existing = client.post('/api/classifications', json={'kind':'project','name':'Launch'}).json()
+    fields = [{'kind':'project','name':'#launch'}, {'kind':'tag','name':'검토'}]
+    response = client.post('/api/tasks', json={'content':'자료 검토','classifications':fields + fields})
+    assert response.status_code == 201
+    catalog = client.get('/api/classifications').json()
+    assert len(catalog['labels']) == len(catalog['assignments']) == 2
+    assert existing['id'] in {row['label_id'] for row in catalog['assignments']}
+    assert all(row['task_id'] == response.json()['id'] for row in catalog['assignments'])
+    assert not catalog['suggestions']
+    invalid = [{'kind':'tag','name':'취소 대상'}, {'kind':'project','name':' # '}]
+    assert client.post('/api/tasks', json={'content':'실패','classifications':invalid}).status_code == 422
+    assert client.get('/api/classifications').json() == catalog
+    assert len(client.get('/api/tasks').json()['items']) == 1
+
+
+def test_board_position_move_across_levels_and_persistence(client):
+    def add(title, priority='P2', status='todo'):
+        return client.post('/api/tasks',json=dict(content=title, priority=priority,status=status)).json()
+    a,b,c=add('A'),add('B'),add('C','P1')
+    other=add('D','P2','done')
+    def place(t, anchor, side, priority='P2'):
+        return client.put('/api/tasks/'+t['id']+'/position',json=dict(expected_version=t['version'],
+            expected_position=t['board_position'],priority=priority,anchor_id=anchor['id'] if anchor else None,side=side))
+    assert place(c,other,'after').status_code==409
+    assert place(b,a,'before').json()['version']==b['version']
+    assert place(b,a,'after').status_code==409
+    moved=place(c,b,'after').json()
+    assert moved['priority']=='P2' and moved['priority_result']==c['priority_result']
+    assert moved['version']==c['version']+1
+    initialize()
+    tasks=client.get('/api/tasks').json()['items']
+    assert [t['content'] for t in sorted((t for t in tasks if t['status']=='todo'),key=lambda t:t['board_position'])]==['B','C','A']
+    assert place(moved,None,'after','P0').json()['board_position']==1
+    changed=client.patch('/api/tasks/'+b['id'],json=dict(expected_version=b['version'],status='in_progress')).json()
+    assert changed['board_position'] is None
+    client.post('/api/boards',json=dict(current_id=1,name='다음'))
+    assert place(other,None,'after').status_code==409

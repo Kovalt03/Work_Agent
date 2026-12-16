@@ -165,9 +165,9 @@ test('new board keeps open tasks and backlog searches completed tasks by previou
   await user.click(await screen.findByText('새 보드 생성'));
   await user.type(screen.getByLabelText('새 보드 이름'),'이번 달');
   await user.type(screen.getByLabelText('시작일'),'2026-02-01');
-  expect(screen.getByText('생성').disabled).toBe(true);
+  expect(screen.getByText('생성하고 전환').disabled).toBe(true);
   await user.type(screen.getByLabelText('종료일'),'2026-02-28');
-  await user.click(screen.getByText('생성'));
+  await user.click(screen.getByText('생성하고 전환'));
   await screen.findByText('이번 달');
   expect(screen.queryByText('지난달 결산')).toBeNull();
   expect(screen.getByText(task.content)).toBeTruthy();
@@ -339,4 +339,32 @@ test('backlog sorts completed work and keeps the search when closing detail',asy
   expect(screen.queryByLabelText('백로그 업무 상세')).toBeNull();
   expect(list.getByLabelText('백로그 검색').value).toBe('자료');
   expect(first()).toContain('가이드');
+});
+
+test('board creation previews all current tasks and cancels without creating a board',async()=>{
+  boardTasks=[task,{...task,id:'w',status:'waiting'},{...task,id:'d',status:'done'},
+    {...task,id:'archived',status:'done',archived_board_id:10}];
+  const user=userEvent.setup();
+  render(<App/>);
+  const trigger=await screen.findByRole('button',{name:'새 보드 생성'});
+  await user.type(screen.getByLabelText('검색'),'없는업무');
+  await user.click(trigger);
+  const dialog=within(screen.getByRole('dialog',{name:'새 보드 생성'}));
+  expect(document.activeElement).toBe(dialog.getByLabelText('새 보드 이름'));
+  expect(dialog.getByText('할 일 1건 · 진행 중 0건 · 회신 대기 1건')).toBeTruthy();
+  expect(dialog.getByText('백로그에 보관').closest('.transition-row').textContent).toContain('1건');
+  await user.type(dialog.getByLabelText('새 보드 이름'),'다음 보드');
+  await user.click(dialog.getByText('다음 주'));
+  const start=dialog.getByLabelText('시작일').valueAsNumber;
+  expect(dialog.getByLabelText('종료일').valueAsNumber-start).toBe(6*86400000);
+  await user.click(dialog.getByText('일정 없음'));
+  expect(dialog.getByLabelText('시작일').value).toBe('');
+  await user.type(dialog.getByLabelText('시작일'),'2026-12-20');
+  await user.type(dialog.getByLabelText('종료일'),'2026-12-19');
+  expect(dialog.getByRole('alert').textContent).toContain('종료일');
+  expect(dialog.getByText('생성하고 전환').disabled).toBe(true);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(requests.some(r=>r.path==='/boards')).toBe(false);
 });

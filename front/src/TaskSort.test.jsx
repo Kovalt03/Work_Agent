@@ -16,3 +16,9 @@ test('sorts by priority, due date and actual mail received timestamp with missin
   expect(tasks.map(t=>t.id)).toEqual(['a','b','c']);
   expect(sortTasks([{id:'a',completed_at:null},{id:'b',completed_at:'2026-12-12'},{id:'c',completed_at:'2026-12-13'}],[],'completed').map(t=>t.id)).toEqual(['c','b','a']);
 });
+
+test('manual ordering takes precedence only for priority sorting',()=>{
+  const rows=[{...tasks[0],board_position:1},{...tasks[1],priority:'P2',board_position:2},tasks[2]];
+  expect(sortTasks(rows,[],'priority').map(t=>t.id)).toEqual(['c','a','b']);
+  expect(sortTasks(rows,[],'due').map(t=>t.id)).toEqual(['c','b','a']);
+});

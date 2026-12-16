@@ -1,51 +1,108 @@
 import React, {useState} from 'react';
-import {Plus, Pencil, CalendarDays, CheckCircle2, Search, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
+import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Search, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
 
 export function period(board) {
   return board.start_date ? `${board.start_date} ~ ${board.end_date}` : '일정 미지정';
 }
 
-export function BoardHeader({board, tasks, busy, create, saveBoard,draft,setDraft,add}) {
-  const done = tasks.filter(t => t.status === 'done').length;
-  const begin = editing => setDraft({
-    editing, id:board.id, name:editing ? board.name : '',
-    description:editing ? board.description || '' : '',
-    start:editing ? board.start_date || '' : '',
-    end:editing ? board.end_date || '' : '',
-  });
-  const invalid = draft && (Boolean(draft.start)!==Boolean(draft.end) || draft.end<draft.start);
-  async function submit(event) {
-    event.preventDefault();
-    if (invalid || busy || board.id!==draft.id) return;
-    const dates = {description:draft.description.trim(),start_date:draft.start||null,end_date:draft.end||null};
-    const saved = draft.editing ? await saveBoard(draft.id,{...dates,name:draft.name.trim()})
-      : await create(draft.name.trim(),draft.id,dates);
-    if (saved) setDraft(null);
-  }
+export function BoardHeader({board,edit,add}) {
   return <section className="cycle-header">
     <div className="board-name"><h2>{board.name}</h2>
-      <button disabled={!!draft} className="icon-button" aria-label="보드 수정" onClick={()=>begin(true)}><Pencil size={16}/></button>
+      <button className="icon-button" aria-label="보드 수정" onClick={edit}><Pencil size={16}/></button>
       <small><CalendarDays size={15}/> {period(board)}</small>
       {board.description && <p className="board-description">{board.description}</p>}</div>
-    {!draft ? <button className="secondary" onClick={add}><Plus size={16}/> 업무 추가</button> :
-      <form onSubmit={submit}>
-        <input required autoFocus maxLength={80} placeholder="보드 이름" aria-label={draft.editing?'보드 이름':'새 보드 이름'}
-          value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/>
-        <textarea aria-label="보드 설명" rows={2} maxLength={300} placeholder="보드 목표나 간단한 설명 (선택, 최대 300자)"
-          value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/>
-        <label>시작일<input type="date" value={draft.start}
-          onChange={e=>setDraft({...draft,start:e.target.value})}/></label>
-        <label>종료일<input type="date" min={draft.start} value={draft.end}
-          onChange={e=>setDraft({...draft,end:e.target.value})}/></label>
-        <button className="primary" disabled={busy || invalid || !draft.name.trim() || draft.id!==board.id}>
-          {draft.editing?'변경 저장':'생성'}
-        </button>
-        <button type="button" className="quiet" disabled={busy} onClick={()=>setDraft(null)}>취소</button>
-        {draft.id!==board.id ? <small>현재 보드가 변경되었습니다. 취소 후 다시 시작하세요.</small> :
-          invalid ? <small role="alert">시작일과 종료일을 순서대로 선택하거나 두 날짜를 모두 비워 주세요.</small> :
-          !draft.editing && <small>계획 기간과 관계없이 생성 즉시 현재 보드를 종료합니다. 완료 업무 {done}건은 백로그에 보관하고 할 일·진행 중·회신 대기는 새 보드로 이어집니다.</small>}
-      </form>}
+    <button className="secondary" onClick={add}><Plus size={16}/> 업무 추가</button>
   </section>;
+}
+
+function dateValue(date) {
+  return [date.getFullYear(),date.getMonth()+1,date.getDate()].map(v=>String(v).padStart(2,'0')).join('-');
+}
+
+function boardPeriods(today) {
+  const year=today.getFullYear(), month=today.getMonth();
+  const monday=today.getDate()-(today.getDay()+6)%7;
+  const day=n=>dateValue(new Date(year,month,n));
+  return [
+    ['이번 주',day(monday),day(monday+6)],
+    ['다음 주',day(monday+7),day(monday+13)],
+    ['이번 달',day(1),dateValue(new Date(year,month+1,0))],
+    ['일정 없음','',''],
+  ];
+}
+
+function BoardTransition({board,tasks}) {
+  const count=status=>tasks.filter(t=>t.status===status).length;
+  const todo=count('todo'), progress=count('in_progress'), waiting=count('waiting');
+  return <section className="board-transition" aria-label="보드 전환 안내">
+    <h3><Info size={17}/> 생성하면 무엇이 바뀌나요?</h3>
+    <p>현재 보드 <strong>‘{board.name}’</strong>가 즉시 종료되고 새 보드만 활성화됩니다.</p>
+    <div className="transition-row">
+      <Layers3 size={17}/><div><strong>새 보드에서 계속</strong>
+        <small>할 일 {todo}건 · 진행 중 {progress}건 · 회신 대기 {waiting}건</small></div>
+      <b>{todo+progress+waiting}건</b>
+    </div>
+    <div className="transition-row">
+      <Archive size={17}/><div><strong>백로그에 보관</strong>
+        <small>완료한 업무는 이전 보드 이름으로 찾을 수 있어요.</small></div>
+      <b>{count('done')}건</b>
+    </div>
+    <p>필터로 숨긴 업무도 포함됩니다. 댓글과 분류는 유지됩니다.
+      {count('cancelled')>0 && ' 제외 업무 '+count('cancelled')+'건은 제외 필터에서 확인할 수 있습니다.'}</p>
+  </section>;
+}
+
+export function BoardForm({editing,board,current,tasks,busy,error,save,cancel}) {
+  const [name,setName]=useState(editing?board.name:'');
+  const [description,setDescription]=useState(editing?board.description||'':'');
+  const [start,setStart]=useState(editing?board.start_date||'':'');
+  const [end,setEnd]=useState(editing?board.end_date||'':'');
+  const stale=current?.id!==board.id;
+  const dateError=!!start!==!!end?'시작일과 종료일을 모두 선택하거나 일정을 비워 주세요.':
+    end<start?'종료일은 시작일과 같거나 이후여야 합니다.':'';
+  const disabled=busy||stale||!!dateError||!name.trim();
+  const nameLabel=editing?'보드 이름':'새 보드 이름';
+  function submit(event) {
+    event.preventDefault();
+    if(!disabled)save({name:name.trim(),description:description.trim(),start_date:start||null,end_date:end||null});
+  }
+  return <form className="board-form" onSubmit={submit}>
+    <div className="board-fields">
+      <label>{nameLabel}
+        <input data-initial-focus required maxLength={80} value={name} placeholder="예: 4월 2주차 운영 업무"
+          onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing)e.preventDefault();}}/>
+      </label>
+      <div>
+        <div className="board-field-title"><label htmlFor="board-description">보드 설명</label>
+          <small>선택 · {description.length}/300</small></div>
+        <textarea id="board-description" rows={2} maxLength={300} value={description}
+          placeholder="이번 보드의 목표나 팀에 공유할 내용을 적어 주세요." onChange={e=>setDescription(e.target.value)}/>
+      </div>
+      <fieldset>
+        <legend><CalendarDays size={16}/> 계획 기간 <small>선택</small></legend>
+        <div className="board-periods">
+          {boardPeriods(new Date()).map(([title,from,to])=>
+            <button type="button" key={title} aria-pressed={start===from && end===to}
+              onClick={()=>{setStart(from);setEnd(to);}}>{title}</button>)}
+        </div>
+        <div className="board-dates">
+          <label>시작일<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label>
+          <label>종료일<input type="date" min={start} value={end} onChange={e=>setEnd(e.target.value)}/></label>
+        </div>
+        {dateError && <p role="alert">{dateError}</p>}
+        <p>일정은 계획용입니다. 시작일과 종료일에 보드가 자동 전환되지는 않습니다.</p>
+      </fieldset>
+      {stale ? <p role="alert">현재 보드가 변경되었습니다. 닫고 다시 열어 주세요.</p> :
+        !editing && <BoardTransition board={current} tasks={tasks}/>}
+      {error && !stale && <p role="alert">{error}</p>}
+    </div>
+    <div className="board-form-actions">
+      <button className="secondary" type="button" disabled={busy} onClick={cancel}>취소</button>
+      <button className="primary" disabled={disabled}>
+        {busy?'저장 중…':editing?'변경 저장':'생성하고 전환'}{!editing && <ArrowRight size={16}/>}
+      </button>
+    </div>
+  </form>;
 }
 
 function archiveDate(value) {

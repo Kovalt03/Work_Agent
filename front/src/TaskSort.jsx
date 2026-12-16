@@ -14,9 +14,10 @@ function compareDates(a, b, descending = false) {
 export function sortTasks(tasks, mails, order) {
   const received = new Map(mails.map(m => [m.id, m.received_at]));
   const rank = t => ({P0:0,P1:1,P2:2,P3:3}[t.priority] ?? 4);
+  const position = t => t.board_position ?? Number.MAX_SAFE_INTEGER;
   return [...tasks].sort((a,b) => {
     let result = 0;
-    if (order === 'priority') result = rank(a) - rank(b) || compareDates(a.due_at,b.due_at);
+    if (order === 'priority') result = rank(a) - rank(b) || position(a) - position(b) || compareDates(a.due_at,b.due_at);
     if (order === 'due') result = compareDates(a.due_at,b.due_at) || rank(a)-rank(b);
     if (order.startsWith('received-')) result = compareDates(received.get(a.mail_id), received.get(b.mail_id), order === 'received-desc');
     if (order === 'completed') result = compareDates(a.completed_at,b.completed_at,true);

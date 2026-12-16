@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from . import config, service, push, classification
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import NewCard, CardComment, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import BoardPosition, NewCard, CardComment, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -135,6 +135,8 @@ def add_card(body: NewCard):
             (tid,title,body.description.strip(),body.priority,body.status,body.model_dump(mode='json')['due_at'],
              dump(extraction),dump({'quick_win':False}),stamp,stamp,stamp,
              stamp if body.status=='in_progress' else None,stamp if body.status=='done' else None))
+        for label in body.classifications:
+            classification.assign(db, tid, label.kind, label.name)
         classification.propose(db,tid,extraction,{})
         return service.task_data(service.row(db,'tasks',tid))
 
@@ -212,7 +214,8 @@ def classifications():
 def create_classification(request: ClassificationAssignment):
     with connection(True) as db:
         label = classification.create_label(db, request.kind, request.name)
-        classification.migrate_suggestions(db)
+        if request.kind == 'tag':
+            classification.migrate_suggestions(db)
         return label
 
 
@@ -250,6 +253,11 @@ def mark_task_viewed(tid: str):
     with connection(True) as db:
         db.execute('UPDATE tasks SET viewed_at=? WHERE id=? AND viewed_at IS NULL', (now(), tid))
         return {'viewed_at': service.row(db, 'tasks', tid)['viewed_at']}
+
+
+@app.put('/api/tasks/{tid}/position')
+def position_task(tid: str, placement: BoardPosition):
+    return service.place_task(tid, placement)
 
 
 @app.patch('/api/tasks/{tid}')

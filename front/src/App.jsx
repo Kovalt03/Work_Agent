@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BoardHeader, Backlog, period } from "./Boards";
+import { BoardHeader, BoardForm, Backlog, period } from "./Boards";
 import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
@@ -9,8 +9,9 @@ import {ReplyTasks,CompletionPrompt} from './ReplyTasks';
 import {ReplyAssistant,AnswerForm,isActiveReply} from './ReplyAssistant';
 import TaskLinks from './TaskLinks';
 import {BoardFilters,prepareTasks,filterBoard,detailCount} from './BoardFilters';
-import TaskBoard from './TaskBoard';
-import {TagFilter, matchesTags, TagLibrary} from './TagPicker';
+import TaskOrder,{orderedTasks} from './TaskOrder';
+import TaskBoard,{laneFor} from './TaskBoard';
+import {TagFilter, matchesTags, AddLabel} from './TagPicker';
 import PushSettings from './PushSettings';
 import { TaskSort, sortTasks } from './TaskSort';
 import { TaskStatusSummary, TaskActivity, taskStatuses } from './TaskProgress';
@@ -71,7 +72,7 @@ export default function App() {
     const timer = setInterval(refresh, 5000);
     return () => { stream.close(); clearInterval(timer); };
   }, [refresh]);
-  useEffect(() => { if (toast) { const id = setTimeout(() => setToast(''), 4000); return () => clearTimeout(id); } }, [toast]);
+  useEffect(() => { if (toast) { const id = setTimeout(() => setToast(''), toast.restore?7000:4000); return () => clearTimeout(id); } }, [toast]);
   useEffect(() => {
     const receive = event => { if (event.data?.type === 'open-notifications') { setNotificationsOpen(true); refresh(); } };
     navigator.serviceWorker?.addEventListener('message', receive);
@@ -89,11 +90,23 @@ export default function App() {
   const archived = allTasks.filter(t=>t.archived_board_id);
   const [transfer,setTransfer] = useState(null);
   const currentBoard = data.boards.find(b=>!b.closed_at);
-  const createBoard = async (name,current_id,dates) => {
-    const ok = await act(()=>api('/boards',{method:'POST',body:{name,current_id,...dates}}),'새 보드를 생성했습니다.');
-    if (ok) resetFilters();
-    return ok;
-  };
+  function openBoardForm(editing) {
+    setError('');
+    setBoardDraft({editing,board:currentBoard});
+  }
+  function closeBoardForm() {
+    if(!busy)setBoardDraft(null);
+  }
+  async function saveBoard(fields) {
+    const {editing,board}=boardDraft;
+    const saved=editing
+      ? await act(()=>api('/boards/'+board.id,{method:'PATCH',body:fields}),'보드 정보를 저장했습니다.')
+      : await act(()=>api('/boards',{method:'POST',body:{...fields,current_id:board.id}}),'새 보드로 전환했습니다.');
+    if(saved){
+      if(!editing)resetFilters();
+      setBoardDraft(null);
+    }
+  }
   async function confirmTransfer() {
     const {task,status,target} = transfer;
     const ok = await act(()=>api(`/tasks/${task.id}`,{method:'PATCH',body:{
@@ -107,12 +120,33 @@ export default function App() {
   }
   const openTasks = canonicalTasks.filter(t => !['done','cancelled'].includes(t.status));
   const term=query.trim().toLowerCase();
-  const candidates=prepareTasks(canonicalTasks,data).filter(t=>
+  const [arranging,arrange]=useState(null);
+  const ordered=orderedTasks(canonicalTasks);
+  async function placeTask(task,priority,anchor_id,side='after',undo=false) {
+    if(busy)return;
+    const peers=ordered.filter(t=>laneFor(t)===laneFor(task) && t.priority===task.priority);
+    const original=peers.findIndex(t=>t.id===task.id);
+    if(original<0)return;
+    const next=peers[original+1];
+    const previous=peers[original-1];
+    const body={expected_version:task.version,expected_position:task.board_position??null,priority,anchor_id,side};
+    let saved;
+    if(await act(async()=>{saved=await api('/tasks/'+task.id+'/position',{method:'PUT',body});})){
+      setSortOrder('priority');
+      arrange(null);
+      if(undo)setToast('이전 순서로 되돌렸습니다.');
+      else setToast({
+        message:priority+' · '+saved.board_position+'번째로 이동했습니다.',
+        restore:[saved,task.priority,next?.id||previous?.id,next?'before':'after',true],
+      });
+    }
+  }
+  const candidates=prepareTasks(ordered,data).filter(t=>
     t.searchText.includes(term) &&
     (!projectFilter || t.labels.some(l=>l.id===projectFilter)) &&
     matchesTags(t.labels,tagFilters,tagMatch));
   const {items,counts}=filterBoard(candidates,filters);
-  const visibleTasks=sortTasks(items,data.mails,sortOrder);
+  const visibleTasks=sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
   const extraCount=detailCount(filters);
   const activeTask = canonicalTasks.find(t=>t.id===boardTaskId);
   async function openCard(id) {
@@ -179,8 +213,7 @@ export default function App() {
       <div className="profile"><span className="avatar dark">나</span><div><strong>나의 워크스페이스</strong><small><i/> 로컬 모드</small></div></div>
     </aside>
     <main>
-      <header className="topbar"><div className="breadcrumb">Workspace <ChevronRight size={14}/> <strong>{nav.find(n => n[0] === page)?.[1]}</strong></div><div className="top-actions"><span className="mode-label"><i/> Mock Agent 연결</span><button className="icon-button notification-button" aria-label="알림 열기" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={20}/>{data.unread > 0 && <span className="notification-dot"/>}</button>{page==='tasks' && currentBoard && <button className="primary" disabled={!!boardDraft}
-          onClick={()=>setBoardDraft({editing:false,id:currentBoard.id,name:'',description:'',start:'',end:''})}><Plus size={16}/>새 보드 생성</button>}</div></header>
+      <header className="topbar"><div className="breadcrumb">Workspace <ChevronRight size={14}/> <strong>{nav.find(n => n[0] === page)?.[1]}</strong></div><div className="top-actions"><span className="mode-label"><i/> Mock Agent 연결</span><button className="icon-button notification-button" aria-label="알림 열기" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={20}/>{data.unread > 0 && <span className="notification-dot"/>}</button>{page==='tasks' && currentBoard && <button className="primary" onClick={()=>openBoardForm(false)}><Plus size={16}/>새 보드 생성</button>}</div></header>
       <div className={page==='tasks'?'content workspace-content board-content':'content navi-page'}>
         {page!=='tasks' && <div className="page-heading">
           <div><h1>{titles[page][0]}</h1><p>{titles[page][1]}</p></div>
@@ -188,8 +221,7 @@ export default function App() {
         </div>}
         {error && <div className="error app-error" role="alert">{error}<button onClick={() => setError('')} aria-label="오류 닫기"><X size={16}/></button></div>}
         {page === 'tasks' && <div className={'board-layout'+(activeTask?' split':'')}><div className="board-main">
-          {currentBoard && <BoardHeader board={currentBoard} draft={boardDraft} setDraft={setBoardDraft} add={()=>setNewCard("todo")}
-            saveBoard={(id,body)=>act(()=>api(`/boards/${id}`,{method:'PATCH',body}),'보드 정보를 저장했습니다.')} tasks={canonicalTasks} busy={busy} create={createBoard}/>}
+          {currentBoard && <BoardHeader board={currentBoard} edit={()=>openBoardForm(true)} add={()=>setNewCard("todo")}/>}
           <div className="kanban-tools">
             <strong>{visibleTasks.length}건</strong>
             <SearchBox query={query} setQuery={setQuery}/>
@@ -204,13 +236,13 @@ export default function App() {
           <BoardFilters expanded={filtersOpen} values={filters} change={setFilters} counts={counts}/>
           <div className="navi-tags">
             <div className="project-toggles"><strong>프로젝트</strong>
+              <AddLabel kind="project" labels={data.classification.labels} act={act} busy={busy}/>
               <button aria-pressed={!projectFilter} onClick={()=>setProjectFilter('')}>전체</button>
               {data.classification.labels.filter(l=>l.kind==='project').map(l=>
                 <button key={l.id} aria-pressed={projectFilter===l.id} onClick={()=>setProjectFilter(projectFilter===l.id?'':l.id)}>#{l.name}</button>)}
             </div>
-            <TagLibrary catalog={data.classification} act={act} busy={busy}/>
           <div className="classification-filters">
-            <TagFilter labels={data.classification.labels.filter(l=>l.kind==='tag')}
+            <TagFilter act={act} busy={busy} labels={data.classification.labels.filter(l=>l.kind==='tag')}
               selected={tagFilters} onChange={setTagFilters} mode={tagMatch} onModeChange={setTagMatch}/>
           </div>
           </div>
@@ -219,10 +251,8 @@ export default function App() {
           </p>}
           {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard tasks={visibleTasks}
             canMove={task => !busy && !taskLocked(task, data.workflows)}
-            onPriority={(task,priority) => act(() => api(`/tasks/${task.id}`, {
-              method:'PATCH', body:{expected_version:task.version, priority,
-                override_reason:`보드에서 드래그로 우선순위 변경 (${task.priority} → ${priority})`}
-            }), `우선순위를 ${priority}로 변경했습니다.`)}
+            ordered={sortOrder==='priority'} onPriority={placeTask}
+            onArrange={task=>{setError('');arrange(task);}}
             onMove={(task,status) => act(() => api(`/tasks/${task.id}`, {
               method:'PATCH', body:{expected_version:task.version,status}
             }), '상태를 변경했습니다.')} active={activeTask} onOpen={openCard} add={setNewCard}/>}
@@ -238,8 +268,18 @@ export default function App() {
         <footer className="page-footer"><ShieldCheck size={14}/> {page==='mails'||page==='assistant'?'승인한 답장은 로컬 발신함에만 저장되며 외부로 발송되지 않습니다.':'Agent는 제안하고, 최종 결정은 사용자가 합니다.'}<span>O'Navi · Local MVP</span></footer>
       </div>
     </main>
-    {toast && <div className="toast" role="status"><Check size={18}/>{toast}</div>}
-    {pending && !composer && !transfer && !notificationsOpen && (!selected || workflow?.status==='sent') &&
+    {toast && <div className="toast" role="status"><Check size={18}/>{toast.message||toast}
+      {toast.restore && <button disabled={busy} onClick={()=>placeTask(...toast.restore)}>되돌리기</button>}
+    </div>}
+    {boardDraft && <Modal title={boardDraft.editing?'보드 수정':'새 보드 생성'} onClose={closeBoardForm} className="board-modal">
+      <BoardForm {...boardDraft} current={currentBoard} tasks={canonicalTasks} busy={busy}
+        error={error} save={saveBoard} cancel={closeBoardForm}/>
+    </Modal>}
+    {arranging && <Modal title="우선순위와 순서 조정" className="order-modal" onClose={()=>{if(!busy)arrange(null);}}>
+      <TaskOrder task={arranging} tasks={ordered} save={placeTask} cancel={()=>arrange(null)} busy={busy}/>
+      {error && <p role="alert">{error}</p>}
+    </Modal>}
+    {pending && !arranging && !boardDraft && !composer && !transfer && !notificationsOpen && (!selected || workflow?.status==='sent') &&
       <Modal key={pending.id} title="연결된 업무를 완료할까요?" onClose={deferCompletion}>
         <CompletionPrompt delivery={pending} tasks={data.tasks} act={act} busy={busy} later={deferCompletion} error={error}/>
       </Modal>}
@@ -275,7 +315,7 @@ export default function App() {
     </Modal>}
     {newCard && <Modal title="업무 추가" onClose={()=>setNewCard(null)}>
       {error && <p role="alert">{error}</p>}
-      <CardForm task={{status:newCard}} busy={busy} cancel={()=>setNewCard(null)} save={async body=>{
+      <CardForm labels={data.classification.labels} task={{status:newCard}} busy={busy} cancel={()=>setNewCard(null)} save={async body=>{
         let created;
         if(await act(async()=>{created=await api('/tasks',{method:'POST',body});},'업무를 등록했습니다.')){
           resetFilters();setNewCard(null);setBoardTaskId(created.id);
@@ -293,7 +333,7 @@ export default function App() {
 }
 
 function SearchBox({query,setQuery}) {return <label className="search"><Search size={16}/><input type="search" aria-label="검색" placeholder="업무·태그·메일·발신자" value={query} onChange={e=>setQuery(e.target.value)}/></label>;}
-function Modal({title,onClose,children}) {
+function Modal({title,onClose,children,className=''}) {
   const dialog = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -301,9 +341,9 @@ function Modal({title,onClose,children}) {
     const previous = document.activeElement;
     const node = dialog.current;
     const selector = 'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]';
-    node.querySelector(selector)?.focus();
+    (node.querySelector('[data-initial-focus]') || node.querySelector(selector))?.focus();
     const onKey = e => {
-      if(e.key === 'Escape') closeRef.current();
+      if(e.key === 'Escape' && !e.isComposing) closeRef.current();
       if(e.key === 'Tab') {
         const fields = [...node.querySelectorAll(selector)];
         const first = fields[0], last = fields[fields.length - 1];
@@ -316,7 +356,7 @@ function Modal({title,onClose,children}) {
     document.body.style.overflow = 'hidden';
     return () => {document.removeEventListener('keydown',onKey);document.body.style.overflow=originalOverflow;previous?.focus();};
   },[]);
-  return <div className="overlay" onClick={onClose}><section ref={dialog} className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()}><header><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="닫기"><X/></button></header><div className="modal-body">{children}</div></section></div>;
+  return <div className="overlay" onClick={onClose}><section ref={dialog} className={'modal '+className} role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()}><header><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="닫기"><X/></button></header><div className="modal-body">{children}</div></section></div>;
 }
 function Composer({busy,act,onDone}) {
   const [samples,setSamples]=useState([]);const [sample,setSample]=useState(null);
