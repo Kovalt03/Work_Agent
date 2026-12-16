@@ -145,3 +145,46 @@ article.task-card{padding:0;cursor:default;min-height:270px}article.task-card:ho
 .filter-pill[data-state]:hover {border-color:var(--ink)}
 .filter-pill[data-state][aria-pressed=true] {background:var(--ink);color:white}
 .progress-overview .status-count strong {color:inherit}
+
+/* Reply assistant */
+.reply-grid {display:grid;grid-template-columns:minmax(200px,1fr) minmax(260px,1.65fr) minmax(330px,2fr);gap:14px;align-items:start;margin-top:16px}
+.reply-grid>section {min-width:0;background:white;border:1px solid var(--line);border-radius:15px;padding:18px;overflow:auto;max-height:max(520px,calc(100dvh - 230px));font-size:13px;line-height:1.6;overflow-wrap:anywhere;scrollbar-width:thin}
+.reply-grid h2 {display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 14px;color:#27472f}
+.reply-grid h3 {margin:0 0 8px;font-size:16px}
+.reply-grid .reply-inbox {display:grid;gap:9px;padding:13px}
+.reply-inbox h2 {margin:3px}
+.reply-inbox input,.reply-inbox select {width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:white;padding:9px;color:#40573c;font-size:12px}
+.reply-inbox button[aria-pressed] {display:grid;text-align:left;gap:6px;padding:12px;border:1px solid var(--line);background:white;border-radius:10px;color:#253928;white-space:normal}
+.reply-inbox button[aria-pressed=true] {border-color:#60916d;background:#eff7f0;box-shadow:inset 3px 0 #43845c}
+.reply-inbox button:hover {border-color:#60916d}
+.reply-grid small {display:block;color:#637369;font-size:12px}
+.reply-state {justify-self:start;padding:3px 8px;border-radius:20px;background:#fff0db;color:#864c00;font-size:11px;font-weight:600}
+.reply-state.draft_ready {background:#dcefe1;color:#275e34}
+.reply-state.generating,.reply-state.planning {background:#e3efff;color:#25578e}
+.reply-state.generation_failed,.reply-state.send_unknown {background:#ffe9e8;color:#92392e}
+.reply-original .mail-body {padding:15px 0 0;background:none;border-top:1px solid var(--line);border-radius:0;line-height:1.85}
+.reply-requests,.reply-summary,.reply-placeholder {margin:15px 0;padding:13px;background:#f4f8f2;border-radius:10px}
+.reply-requests summary {cursor:pointer;font-weight:600}
+.reply-requests p,.reply-summary div {margin-top:9px}
+.reply-editor .form,.reply-questions {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.reply-editor .badge {justify-self:start}
+.reply-editor .draft-body {min-height:180px}
+.reply-editor .completion-row {flex-wrap:wrap}
+.reply-questions {min-width:0;padding:0;border:0;margin:0}
+.reply-questions legend {font-size:15px;font-weight:650;padding-bottom:12px}
+.reply-questions small {display:block;font-size:11px;color:#68756c;margin:4px 0}
+.reply-empty {grid-column:2/-1}
+.reply-editor .reply-summary {margin:0}
+@media(max-width:1150px) {
+  .reply-grid {grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
+  .reply-grid .reply-inbox {grid-column:1/-1;display:flex;align-items:center;overflow-x:auto}
+  .reply-inbox>* {flex:none;max-width:190px}
+  .reply-inbox button[aria-pressed] {width:170px;padding:8px}
+  .reply-inbox button strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .reply-empty {grid-column:1/-1}
+}
+@media(max-width:700px){
+  .reply-grid {grid-template-columns:minmax(0,1fr)}
+  .reply-grid>section {max-height:none;padding:14px}
+  .reply-grid .reply-original {max-height:42dvh}
+}

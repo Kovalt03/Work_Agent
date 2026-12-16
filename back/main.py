@@ -251,6 +251,26 @@ def task_note(tid: str, request: TaskNote):
         return {**note, 'kind': 'note'}
 
 
+@app.post('/api/mails/{mid}/reply')
+def start_reply(mid: str):
+    with connection(True) as db:
+        mail = service.row(db, 'mails', mid)
+        active = db.execute("""SELECT * FROM workflows WHERE mail_id=?
+            AND status NOT IN ('sent','cancelled')""", (mid,)).fetchone()
+        if active:
+            return service.workflow_data(db, active)
+        if mail['status'] in ('queued', 'running'):
+            service.fail(409, 'ANALYSIS_PENDING', '메일 분석이 끝난 후 다시 시도하세요.')
+        wid = uid()
+        question = {'question_id':'manual-reply', 'task_ids':[], 'required':True,
+                    'prompt':'어떤 내용을 답장할까요?', 'answer_type':'text', 'options':[],
+                    'reason':'직접 등록한 답장은 관련 업무 상태를 변경하지 않습니다.'}
+        db.execute("""INSERT INTO workflows(id,mail_id,status,questions,created_at,updated_at)
+            VALUES(?,?,'waiting_user',?,?,?)""", (wid, mid, dump([question]), now(), now()))
+        history(db, wid, 'manual_reply', {'mail_id':mid})
+        return service.workflow_data(db, service.row(db, 'workflows', wid))
+
+
 @app.get('/api/reply-workflows')
 def workflows():
     with connection() as db:
@@ -281,7 +301,11 @@ def generate(wid: str, request: Version):
         if wf['status'] not in ('draft_ready', 'generation_failed'):
             service.fail(409, 'NOT_READY', '현재 상태에서는 재생성할 수 없습니다.')
         version = wf['version'] + 1
-        # Replanning handles both initial plan failure and draft failure consistently.
+        if wf['status'] == 'draft_ready' or db.execute(
+                "SELECT 1 FROM workflow_history WHERE workflow_id=? AND kind='manual_reply'", (wid,)).fetchone():
+            db.execute("UPDATE workflows SET status='generating',version=?,error=NULL WHERE id=?", (version,wid))
+            enqueue(db, 'draft', wid, {'input_version': version})
+            return {'status':'generating'}
         db.execute("UPDATE workflows SET status='planning',version=?,error=NULL WHERE id=?", (version, wid))
         enqueue(db, 'plan', wid, {'input_version': version})
         return {'status': 'planning'}

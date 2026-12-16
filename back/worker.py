@@ -78,6 +78,9 @@ def prepare(db, job):
                    'questions': json.loads(wf['questions']), 'answers': list(json.loads(wf['answers']).values())}
         if job['kind'] == 'draft':
             ids = {i['task_id'] for i in json.loads(wf['items']) if i['reply_mode'] != 'manual_action'}
+            if not ids and db.execute(
+                    "SELECT 1 FROM workflow_history WHERE workflow_id=? AND kind='manual_reply'", (wf['id'],)).fetchone():
+                payload['manual_reply'] = True
             payload['included_tasks'] = [t for t in tasks if t['id'] in ids]
         return ('/internal/reply-plan' if job['kind'] == 'plan' else '/internal/reply-draft'), payload
     delivery = row(db, 'deliveries', job['entity_id'])
@@ -113,7 +116,7 @@ def validate_reply(result, payload, kind):
                 raise ValueError('Missing questions')
         elif result['outcome'] == 'draft':
             ids = result['covered_task_ids']
-            if not ids or len(set(ids)) != len(ids) or not set(ids).issubset({t['id'] for t in payload['included_tasks']}):
+            if (not ids and not payload.get('manual_reply')) or len(set(ids)) != len(ids) or not set(ids).issubset({t['id'] for t in payload['included_tasks']}):
                 raise ValueError('Invalid covered tasks')
             if not result['body'].strip() or any(c in result['subject'] for c in '\r\n'):
                 raise ValueError('Invalid draft content')
@@ -136,7 +139,9 @@ def apply(db, job, payload, result):
                 from .classification import propose
                 propose(db, tid, e, json.loads(mail['payload']))
             db.execute('UPDATE mails SET applied_run_id=? WHERE id=?', (job['run_id'], mail['id']))
-            if result['requests']:
+            if result['requests'] and not db.execute(
+                    "SELECT 1 FROM workflows WHERE mail_id=? AND status NOT IN ('sent','cancelled')",
+                    (mail['id'],)).fetchone():
                 create_workflow(db, mail['id'])
         notify(db, 'analysis.completed' if first else 'analysis.review_required', mail['id'], f"job:{job['id']}:terminal", task_count=len(result['requests']))
     elif job['kind'] in ('plan', 'draft'):

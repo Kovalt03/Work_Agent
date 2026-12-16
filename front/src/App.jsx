@@ -4,6 +4,7 @@ import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRig
 import { api, key } from './api';
 import './style.css';
 import Classifications from './Classifications';
+import {ReplyAssistant,AnswerForm,isActiveReply} from './ReplyAssistant';
 import TaskBoard from './TaskBoard';
 import {TagFilter, matchesTags, TagLibrary} from './TagPicker';
 import PushSettings from './PushSettings';
@@ -126,9 +127,21 @@ export default function App() {
     } catch(e) { setError(e.message); }
   }
   const waiting = data.workflows.filter(w => w.status === 'waiting_user');
-  const drafts = data.workflows.filter(w => ['merge_review','draft_ready','generating','planning','generation_failed'].includes(w.status));
-  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['backlog','백로그',Archive,archived.length], ['mails','메일함',Inbox,data.mails.length], ['questions','답변 대기',MessageSquareText,waiting.length], ['drafts','답장 초안',Sparkles,drafts.length] ];
-  const titles = { tasks:['업무의 다음 순서, 한눈에.','메일은 Orbit이 정리할게요. 지금 필요한 업무에 집중하세요.'], mails:['메일에서 시작되는 업무','메일 원문과 분석 결과를 함께 확인하세요.'], questions:['짧은 답변으로, 업무를 앞으로.','부족한 정보만 알려주시면 답장 초안이 준비됩니다.'], drafts:['답장은 준비됐어요.','내용을 확인하고 수정한 뒤, 승인하여 전송하세요.'], backlog:['백로그','이전 보드에서 완료한 업무를 검색하고 관리하세요.'] };
+  const replies = data.workflows.filter(isActiveReply);
+  const [replyId,setReplyId] = useState(null);
+  function showAssistant(id) {
+    setSelected(null);
+    setReplyId(id);
+    setPage('assistant');
+  }
+  async function startReply(id) {
+    let reply;
+    if (await act(async()=>{reply=await api('/mails/'+id+'/reply',{method:'POST'});})) {
+      showAssistant(reply.id);
+    }
+  }
+  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['backlog','백로그',Archive,archived.length], ['mails','메일함',Inbox,data.mails.length], ['assistant','업무 어시스턴트',Sparkles,replies.length] ];
+  const titles = { tasks:['업무의 다음 순서, 한눈에.','메일은 Orbit이 정리할게요. 지금 필요한 업무에 집중하세요.'], mails:['메일에서 시작되는 업무','메일 원문과 분석 결과를 함께 확인하세요.'], assistant:['업무 어시스턴트','답장 도우미에서 원본을 보며 답변을 작성하고 발송 전 검토하세요.'], backlog:['백로그','이전 보드에서 완료한 업무를 검색하고 관리하세요.'] };
   const workflow = selected?.kind === 'workflow' ? data.workflows.find(w => w.id === selected.id) : null;
   const renderTaskPanel = detailTask => {
     const sourceIds = data.tasks.filter(t=>t.id===detailTask.id||t.merged_into===detailTask.id).map(t=>t.id);
@@ -154,7 +167,7 @@ export default function App() {
       <div className="nav-label">WORKSPACE</div>
       <nav>{nav.map(([id,label,Icon,count]) => <button key={id} className={page === id ? 'active' : ''} onClick={() => {setPage(id);setQuery('');}}><Icon size={19}/><span>{label}</span><b>{count}</b></button>)}</nav>
       <TaskStatusSummary tasks={canonicalTasks} answers={waiting.length}
-        onAnswers={()=>setPage('questions')}
+        onAnswers={()=>showAssistant(waiting[0]?.id)}
         onFilter={status=>{
           setPage('tasks');
           resetFilters(status);
@@ -164,7 +177,7 @@ export default function App() {
     </aside>
     <main>
       <header className="topbar"><div className="breadcrumb">Workspace <ChevronRight size={14}/> <strong>{nav.find(n => n[0] === page)?.[1]}</strong></div><div className="top-actions"><span className="mode-label"><i/> Mock Agent 연결</span><button className="icon-button notification-button" aria-label="알림 열기" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={20}/>{data.unread > 0 && <span className="notification-dot"/>}</button><span className="avatar tiny">나</span></div></header>
-      <div className={`content ${page==='tasks' ? 'workspace-content' : ''} ${page==='tasks'?'board-content':''}`}>
+      <div className={`content ${['tasks','assistant'].includes(page) ? 'workspace-content' : ''} ${page==='tasks'?'board-content':''}`}>
         <div className="page-heading"><div><div className="eyebrow">YOUR WORK, IN ORBIT</div><h1>{titles[page][0]}</h1><p>{titles[page][1]}</p></div><button className="primary" onClick={() => setComposer(true)}><Plus size={17}/> 테스트 메일 추가</button></div>
         {error && <div className="error app-error" role="alert">{error}<button onClick={() => setError('')} aria-label="오류 닫기"><X size={16}/></button></div>}
         <div className="demo-note"><span><Sparkles size={16}/>로컬 MVP</span> 목업 Agent가 분석하고, 승인한 답장은 로컬 발신함에 저장됩니다. 외부 메일은 발송하지 않습니다.</div>
@@ -214,7 +227,10 @@ export default function App() {
         </>}
         {page==='backlog' && <Backlog boards={data.boards.filter(b=>b.closed_at)} tasks={archived} renderDetail={renderTaskPanel}/>}
         {page==='mails' && <Mailbox data={data} folder={folder} changeFolder={setFolder} select={setSelected}/>}
-        {['questions','drafts'].includes(page) && <div className="workflow-list">{(page === 'questions' ? waiting : drafts).map(w => <button className="workflow-card" key={w.id} onClick={() => setSelected({kind:'workflow',id:w.id})}><span className="workflow-icon">{page === 'questions' ? <CircleHelp/> : <Sparkles/>}</span><div><Badge tone="green">{labels[w.status]}</Badge><h3>{w.subject}</h3><p>{w.status === 'waiting_user' ? `${w.questions.length}개의 정보만 알려주세요.` : '답장 내용과 수신자를 확인해 주세요.'}</p></div><ArrowRight size={21}/></button>)}{!(page === 'questions' ? waiting : drafts).length && <Empty title={page === 'questions' ? '기다리는 질문이 없어요' : '검토할 초안이 없어요'} description="새 메일을 분석하면 필요한 질문과 답장 초안이 여기에 표시됩니다." icon={Sparkles}/>}</div>}
+        {page==='assistant' && <ReplyAssistant data={data} replies={replies} selectedId={replyId}
+          select={setReplyId} openInbox={()=>{setFolder('inbox');setPage('mails');}}
+          renderEditor={w=><Workflow key={w.id+':'+w.version+':'+(w.current_draft?.id||'')}
+            workflow={w} data={data} act={act} busy={busy} assistant/>}/>}
         <footer className="page-footer"><ShieldCheck size={14}/> Agent는 제안하고, 최종 결정은 사용자가 합니다.<span>Orbit · Local MVP</span></footer>
       </div>
     </main>
@@ -247,9 +263,12 @@ export default function App() {
       </div>
     </Modal>}
     {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}><Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
-    {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
+    {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><button className="primary" disabled={busy} onClick={()=>startReply(selected.id)}>
+      <Sparkles size={16}/> 답장 도우미로 열기</button>
+      {error && <p role="alert">{error}</p>}
+      <MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
     {workflow && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={data} act={act} busy={busy}/></Modal>}
-    {notificationsOpen && <Modal title={`알림 · 읽지 않음 ${data.unread}`} onClose={() => setNotificationsOpen(false)}><PushSettings/><div className="notification-actions"><button className="secondary" disabled={busy || !data.unread} onClick={() => act(() => api('/notifications/read-all', {method:'POST'}), '모든 알림을 읽음 처리했습니다.')}>모두 읽음</button><button className="secondary" disabled={busy} onClick={() => act(() => api('/notifications/read', {method:'DELETE'}), '읽은 알림을 삭제했습니다.')}>읽은 알림 삭제</button></div><div className="notification-list">{data.notifications.map(n => <button key={n.id} className={n.read_at ? 'read' : ''} onClick={() => act(async () => {await api(`/notifications/${n.id}`,{method:'PATCH',body:{read:true}});setNotificationsOpen(false);setSelected({kind:n.payload.workflow_id ? 'workflow':'mail',id:n.payload.workflow_id || n.mail_id});})}><span className="small-icon"><Bell size={17}/></span><div><strong>{eventNames[n.type] || n.type}</strong><p>{fmt(n.created_at)}</p></div>{!n.read_at && <i/>}</button>)}{!data.notifications.length && <Empty title="새로운 알림이 없어요" description="수신과 분석, 초안 생성 결과를 알려드릴게요."/>}</div></Modal>}
+    {notificationsOpen && <Modal title={`알림 · 읽지 않음 ${data.unread}`} onClose={() => setNotificationsOpen(false)}><PushSettings/><div className="notification-actions"><button className="secondary" disabled={busy || !data.unread} onClick={() => act(() => api('/notifications/read-all', {method:'POST'}), '모든 알림을 읽음 처리했습니다.')}>모두 읽음</button><button className="secondary" disabled={busy} onClick={() => act(() => api('/notifications/read', {method:'DELETE'}), '읽은 알림을 삭제했습니다.')}>읽은 알림 삭제</button></div><div className="notification-list">{data.notifications.map(n => <button key={n.id} className={n.read_at ? 'read' : ''} onClick={() => act(async () => {await api(`/notifications/${n.id}`,{method:'PATCH',body:{read:true}});setNotificationsOpen(false);if(replies.some(w=>w.id===n.payload.workflow_id))showAssistant(n.payload.workflow_id);else setSelected({kind:n.payload.workflow_id ? 'workflow':'mail',id:n.payload.workflow_id || n.mail_id});})}><span className="small-icon"><Bell size={17}/></span><div><strong>{eventNames[n.type] || n.type}</strong><p>{fmt(n.created_at)}</p></div>{!n.read_at && <i/>}</button>)}{!data.notifications.length && <Empty title="새로운 알림이 없어요" description="수신과 분석, 초안 생성 결과를 알려드릴게요."/>}</div></Modal>}
   </div>;
 }
 
@@ -319,21 +338,57 @@ function MailDetail({id,act,busy}) {
   if(!mail)return <p>메일을 불러오는 중…</p>;
   return <div className="form"><Badge>{labels[mail.analysis_status]}</Badge><h2>{mail.subject}</h2><p className="subtle">{mail.sender.name} &lt;{mail.sender.email}&gt;<br/>{fmt(mail.received_at)}</p><pre className="mail-body">{mail.body}</pre><button className="secondary" disabled={busy||['queued','running'].includes(mail.analysis_status)} onClick={()=>act(async()=>{await api(`/mails/${id}/analyses`,{method:'POST',body:{},headers:key()});setMail(await api('/mails/'+id));},'재분석을 요청했습니다. 기존 업무는 유지됩니다.')}><RefreshCw size={16}/> 재분석</button><p className="hint">재분석은 비교용 결과로 저장하며 기존 업무와 답장을 덮어쓰지 않습니다.</p>{mail.analyses.map(r=><details key={r.id}><summary>{labels[r.status]||r.status} · {fmt(r.created_at)}</summary>{r.error&&<p>{r.error}</p>}{r.result?.requests.map(i=><div className="analysis-item" key={i.item_index}><Priority value={i.priority_result.priority}/>{i.extraction.content}</div>)}</details>)}</div>;
 }
-function Workflow({workflow:w,data,act,busy}) {
+function Workflow({workflow:w,data,act,busy,assistant=false}) {
   const d=w.current_draft;
-  const [answers,setAnswers]=useState(Object.fromEntries(w.questions.map(q=>[q.question_id,w.answers[q.question_id]?.value||''])));
-  const [unknown,setUnknown]=useState(Object.fromEntries(w.questions.map(q=>[q.question_id,w.answers[q.question_id]?.unknown||false])));
-  const [body,setBody]=useState(d?.body||''),[subject,setSubject]=useState(d?.subject||''),[to,setTo]=useState(d?.to.join(', ')||'');
+  const [review,setReview]=useState(false);
+  const [revise,setRevise]=useState(false);
+  const editKey = assistant && w.status==='draft_ready' && d ? 'orbit-draft:'+d.id+':'+d.version : null;
+  const [savedEdit] = useState(()=>{
+    try { return editKey ? JSON.parse(sessionStorage.getItem(editKey)) : null; }
+    catch { return null; }
+  });
+  const [body,setBody]=useState(savedEdit?.body??(d?.body||'')),[subject,setSubject]=useState(savedEdit?.subject??(d?.subject||'')),[to,setTo]=useState(savedEdit?.to??(d?.to.join(', ')||''));
   const [confirm,setConfirm]=useState(false);
   const [actions,setActions]=useState(Object.fromEntries((d?.covered_task_ids||[]).map(id=>[id,w.items.find(i=>i.task_id===id)?.reply_mode==='reply_then_wait'?'waiting':'done'])));
   const dirty=d&&(body!==d.body||subject!==d.subject||to!==d.to.join(', '));
+  useEffect(()=>{
+    if (!editKey) return;
+    try {
+      if (dirty) sessionStorage.setItem(editKey,JSON.stringify({to,subject,body}));
+      else sessionStorage.removeItem(editKey);
+    } catch { /* Storage may be disabled. */ }
+  },[editKey,dirty,to,subject,body]);
   const locked=['queued_send','sending','sent','send_unknown'].includes(w.status);
-  return <div className="form"><Badge tone="green">{labels[w.status]||w.status}</Badge><h2>{w.subject}</h2>{w.error&&<div className="error">{w.error}</div>}
-    {w.status==='waiting_user'&&<><div className="reason-box"><span><Sparkles size={16}/> 답장에 필요한 정보만 알려주세요</span><p>입력한 정보로 초안을 만들어요. 아직 전송하지 않습니다.</p></div>{w.questions.map(q=><div className="question" key={q.question_id}><label>{q.prompt}{q.required&&<span className="required">필수</span>}<small>{q.reason}</small>{q.answer_type==='choice'?<select disabled={unknown[q.question_id]} value={answers[q.question_id]} onChange={e=>setAnswers({...answers,[q.question_id]:e.target.value})}><option value="">선택해 주세요</option>{q.options.map(o=><option key={o}>{o}</option>)}</select>:<textarea rows={3} disabled={unknown[q.question_id]} value={answers[q.question_id]} onChange={e=>setAnswers({...answers,[q.question_id]:e.target.value})} placeholder="답장에 포함할 정보를 입력해 주세요"/>}</label><label className="checkbox"><input type="checkbox" checked={unknown[q.question_id]} onChange={e=>setUnknown({...unknown,[q.question_id]:e.target.checked})}/> 아직 알 수 없어요</label></div>)}<button className="primary" disabled={busy} onClick={()=>act(()=>api(`/reply-workflows/${w.id}/answers`,{method:'PUT',body:{expected_version:w.version,answers:w.questions.map(q=>({question_id:q.question_id,value:unknown[q.question_id]?null:answers[q.question_id],unknown:unknown[q.question_id]}))}}),'답변을 저장했습니다. 필요한 정보가 모이면 초안이 생성됩니다.')}><Sparkles size={16}/> 답변 저장하고 초안 준비</button></>}
+  const approval = d && !locked && <><label className="checkbox approval"><input type="checkbox" disabled={dirty} checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> 수신자·내용·업무 상태를 확인했고 이 버전의 발송을 승인합니다.</label><button className="primary" disabled={busy||dirty||!confirm} onClick={()=>act(()=>api(`/reply-drafts/${d.id}/approve-and-send`,{method:'POST',headers:key(),body:{expected_draft_version:d.version,expected_workflow_version:w.version,task_versions:d.task_versions,completion_actions:Object.entries(actions).map(([task_id,after_send])=>({task_id,after_send}))}}),'승인한 답장의 발송을 요청했습니다.')}><Send size={16}/> 승인하고 목업 발송</button></>;
+  return <div className="form"><Badge tone="green">{labels[w.status]||w.status}</Badge>{!assistant&&<h2>{w.subject}</h2>}{w.error&&<div className="error">{w.error}</div>}
+    {(w.status==='waiting_user'||revise) && <AnswerForm w={w} busy={busy} act={act}/>}
+    {assistant && w.status!=='waiting_user' && !revise && w.questions.length>0 &&
+      <div className="reply-summary"><strong>질문과 답변</strong>{w.questions.map(q=>
+        <div key={q.question_id}><small>{q.prompt}</small><p>{w.answers[q.question_id]?.value||'미입력'}</p></div>)}
+        {w.status==='draft_ready' && <button className="quiet" disabled={busy||dirty} onClick={()=>{setConfirm(false);setRevise(true);}}>답변 수정</button>}
+      </div>}
+    {revise && <button className="quiet" disabled={busy} onClick={()=>{
+      try { sessionStorage.removeItem('orbit-reply:'+w.id+':'+w.version); } catch {}
+      setRevise(false);
+    }}>수정 취소</button>}
+    {assistant && <h3>답장 초안</h3>}
+    {assistant && w.status==='waiting_user' && <p className="reply-placeholder">필수 정보 입력 대기 중 · 자동으로 발송되지 않습니다.</p>}
     {['planning','generating'].includes(w.status)&&<div className="loading"><LoaderCircle className="spin"/> 내용을 정리하고 있어요. 잠시만 기다려 주세요.</div>}
     {w.status==='merge_review'&&<><p className="merge-warning">업무가 병합되어 이전 초안을 바로 발송할 수 없습니다. 원래 수신자와 질문을 확인하고 다시 준비하세요.</p>{d&&<details><summary>병합 전 초안 보기</summary><p>받는 사람: {d.to.join(', ')}</p><pre className="mail-body">{d.body}</pre></details>}<button className="primary" disabled={busy} onClick={()=>act(()=>api(`/reply-workflows/${w.id}/generate`,{method:'POST',body:{expected_version:w.version}}),'병합 후 답장 준비를 다시 시작했습니다.')}>검토 후 답장 다시 준비</button></>}
     {w.status==='generation_failed'&&<button className="primary" disabled={busy} onClick={()=>act(()=>api(`/reply-workflows/${w.id}/generate`,{method:'POST',body:{expected_version:w.version}}))}><RefreshCw size={16}/> 다시 생성</button>}
-    {d&&['draft_ready',...['queued_send','sending','sent','send_unknown']].includes(w.status)&&<><label>받는 사람<input disabled={locked} value={to} onChange={e=>{setTo(e.target.value);setConfirm(false);}}/></label><label>제목<input disabled={locked} value={subject} onChange={e=>{setSubject(e.target.value);setConfirm(false);}}/></label><label>답장 내용<textarea className="draft-body" rows={11} disabled={locked} value={body} onChange={e=>{setBody(e.target.value);setConfirm(false);}}/></label><div className="completion-box"><strong>발송 후 업무 상태</strong>{d.covered_task_ids.map(id=><label className="completion-row" key={id}><span>{data.tasks.find(t=>t.id===id)?.content}</span><select disabled={locked} value={locked?w.delivery?.snapshot.completion_actions[id]||actions[id]:actions[id]} onChange={e=>{setActions({...actions,[id]:e.target.value});setConfirm(false);}}><option value="done">완료</option><option value="waiting">회신 대기</option><option value="unchanged">변경 없음</option></select></label>)}</div>{!locked&&<><button className="secondary" disabled={busy||!dirty} onClick={()=>act(()=>api(`/reply-drafts/${d.id}`,{method:'PATCH',body:{expected_version:d.version,to:to.split(',').map(x=>x.trim()).filter(Boolean),subject,body}}),'초안 수정을 저장했습니다.')}><Check size={16}/> 수정 내용 저장</button>{dirty&&<p className="hint">수정 내용을 저장한 뒤 승인할 수 있습니다.</p>}<label className="checkbox approval"><input type="checkbox" disabled={dirty} checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> 수신자·내용·업무 상태를 확인했고 이 버전의 발송을 승인합니다.</label><button className="primary" disabled={busy||dirty||!confirm} onClick={()=>act(()=>api(`/reply-drafts/${d.id}/approve-and-send`,{method:'POST',headers:key(),body:{expected_draft_version:d.version,expected_workflow_version:w.version,task_versions:d.task_versions,completion_actions:Object.entries(actions).map(([task_id,after_send])=>({task_id,after_send}))}}),'승인한 답장의 발송을 요청했습니다.')}><Send size={16}/> 승인하고 목업 발송</button></>}{w.status==='sent'&&<div className="success"><CheckCheck size={20}/> 승인한 답장이 로컬 목업 발신함에 저장되었습니다.<small>외부 수신자에게는 전송되지 않았습니다.</small></div>}{w.status==='send_unknown'&&<div className="error">발송 여부를 확인하지 못했습니다. 중복 전송을 막기 위해 자동 재시도하지 않습니다.</div>}</>}
+    {!revise&&d&&['draft_ready',...['queued_send','sending','sent','send_unknown']].includes(w.status)&&<><label>받는 사람<input disabled={locked} value={to} onChange={e=>{setTo(e.target.value);setConfirm(false);}}/></label><label>제목<input disabled={locked} value={subject} onChange={e=>{setSubject(e.target.value);setConfirm(false);}}/></label><label>답장 내용<textarea className="draft-body" rows={11} disabled={locked} value={body} onChange={e=>{setBody(e.target.value);setConfirm(false);}}/></label><div className="completion-box"><strong>{d.covered_task_ids.length?"발송 후 업무 상태":"발송 후 변경되는 업무가 없습니다."}</strong>{d.covered_task_ids.map(id=><label className="completion-row" key={id}><span>{data.tasks.find(t=>t.id===id)?.content}</span><select disabled={locked} value={locked?w.delivery?.snapshot.completion_actions[id]||actions[id]:actions[id]} onChange={e=>{setActions({...actions,[id]:e.target.value});setConfirm(false);}}><option value="done">완료</option><option value="waiting">회신 대기</option><option value="unchanged">변경 없음</option></select></label>)}</div>{!locked&&<><button className="secondary" disabled={busy||!dirty} onClick={()=>act(()=>api(`/reply-drafts/${d.id}`,{method:'PATCH',body:{expected_version:d.version,to:to.split(',').map(x=>x.trim()).filter(Boolean),subject,body}}),'초안 수정을 저장했습니다.')}><Check size={16}/> 수정 내용 저장</button>{dirty&&<p className="hint">수정 내용을 저장한 뒤 승인할 수 있습니다.</p>}{assistant && <button className="secondary" disabled={busy||dirty}
+        onClick={()=>window.confirm("현재 초안을 새 초안으로 교체할까요?") && act(()=>api('/reply-workflows/'+w.id+'/generate',{method:'POST',body:{expected_version:w.version}}),'초안을 다시 생성합니다.')}>다시 생성</button>}
+      {assistant ? <>
+        <button className="primary" disabled={busy||dirty} onClick={()=>setReview(true)}>검토 및 발송</button>
+        {review && <Modal title="발송 전 최종 확인" onClose={()=>{setReview(false);setConfirm(false);}}>
+          <h3>{subject}</h3><p>받는 사람 · {to}</p>
+          {!!d.cc?.length && <p>참조 · {d.cc.join(', ')}</p>}
+          <pre className="mail-body">{body}</pre>
+          {Object.entries(actions).map(([id,value])=><p key={id}>{data.tasks.find(t=>t.id===id)?.content} → {labels[value]||'변경 없음'}</p>)}
+          <p>로컬 목업 발신함에만 저장됩니다.</p>
+          {approval}
+        </Modal>}
+      </> : approval}</>}{w.status==='sent'&&<div className="success"><CheckCheck size={20}/> 승인한 답장이 로컬 목업 발신함에 저장되었습니다.<small>외부 수신자에게는 전송되지 않았습니다.</small></div>}{w.status==='send_unknown'&&<div className="error">발송 여부를 확인하지 못했습니다. 중복 전송을 막기 위해 자동 재시도하지 않습니다.</div>}</>}
     {!locked&&w.status!=='cancelled'&&<button className="quiet" disabled={busy} onClick={()=>act(()=>api(`/reply-workflows/${w.id}/cancel`,{method:'POST',body:{expected_version:w.version}}),'답장 준비를 취소했습니다.')}>답장 준비 취소</button>}
     {w.status==='cancelled'&&<p className="subtle">직접 처리해야 하는 업무이거나 답장 준비가 취소되었습니다. 업무 보드에서 상태를 관리할 수 있습니다.</p>}
   </div>;

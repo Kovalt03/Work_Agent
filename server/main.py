@@ -100,6 +100,8 @@ def plan_route(request: dict):
 def draft(request):
     answers = {a['question_id']: a for a in request['answers']}
     lines = []
+    if request.get('manual_reply'):
+        lines.append(answers['manual-reply']['value'])
     for task in request['included_tasks']:
         answer = answers.get('q-' + task['id'], {}).get('value')
         lines.append(f"- {task['content']}\n  {answer}" if answer else f"- {task['content']}\n  메일 확인했습니다. 감사합니다.")

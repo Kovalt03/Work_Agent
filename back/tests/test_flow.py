@@ -366,3 +366,33 @@ def test_view_task_marks_only_that_card_without_editing_it(client, mail):
     saved = {t['id']:t for t in client.get('/api/tasks').json()['items']}
     assert saved[first['id']] == {**first, 'viewed_at':stamp}
     assert saved[other['id']] == other
+
+
+def test_manual_reply_without_tasks_is_idempotent_and_needs_approval(client, mail):
+    mid = ingest(client, {**mail, 'subject':'[공지] 안내'})
+    drain()
+    path = f'/api/mails/{mid}/reply'
+    w = client.post(path).json()
+    assert client.post(path).json()['id'] == w['id']
+    base = '/api/reply-workflows/' + w['id']
+    answer = {'question_id':w['questions'][0]['question_id'], 'value':'참석 가능합니다.'}
+    assert client.put(base+'/answers',json={'answers':[answer],'expected_version':w['version']}).status_code == 200
+    drain()
+    w = client.get(base).json()
+    assert '참석 가능합니다.' in w['current_draft']['body']
+    assert client.post(base+'/generate',json={'expected_version':w['version']}).status_code == 202
+    drain()
+    next_w = client.get(base).json()
+    assert next_w['current_draft']['id'] != w['current_draft']['id']
+    assert next_w['questions'] == w['questions']
+    assert not client.get('/api/deliveries').json()['items']
+    did = next_w['current_draft']['id']
+    assert client.post(f'/api/reply-drafts/{did}/approve-and-send',json=approval(next_w),
+                       headers={'Idempotency-Key':'manual'}).status_code == 202
+    drain()
+    assert client.get(base).json()['status'] == 'sent'
+
+
+def test_manual_registration_opens_existing_automatic_reply(client, mail):
+    w = ready_draft(client,mail)
+    assert client.post('/api/mails/'+w['mail_id']+'/reply').json()['id'] == w['id']

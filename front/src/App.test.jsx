@@ -14,6 +14,7 @@ const task = {id:'t1',mail_id:'m1',content:'일정 문의 답장',priority:'P2',
 const mail = {id:'m1',subject:'일정 문의',body:'일정을 알려주세요',sender:{name:'김담당',email:'sender@example.com'},analysis_status:'succeeded'};
 
 beforeEach(() => {
+  sessionStorage.clear();
   window.history.replaceState({}, '', '/');
   workflow = {id:'w1',mail_id:'m1',version:2,status:'draft_ready',subject:'일정 문의',items:[{task_id:'t1',reply_mode:'reply_only'}],questions:[],answers:{},
     current_draft:{id:'d1',version:1,to:['sender@example.com'],cc:[],subject:'Re: 일정 문의',body:'화요일 오후 2시 가능합니다.',covered_task_ids:['t1'],task_versions:{t1:1}}};
@@ -41,6 +42,8 @@ beforeEach(() => {
     }
     else if(path==='/classifications')data={labels:[],assignments:[],suggestions:[]};
     else if(path==='/mails')data={items:[mail]};
+    else if(path==='/mails/m1/reply')data=structuredClone(workflow);
+    else if(path==='/reply-workflows/w1/answers'){workflow.answers=Object.fromEntries(body.answers.map(a=>[a.question_id,a]));workflow.version++;workflow.status='draft_ready';data=structuredClone(workflow);}
     else if(path==='/mails/m1')data={...mail,analyses:[]};
     else if(path==='/tasks/t1/history')data={items:[]};
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
@@ -63,8 +66,9 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 async function openDraft(user){
   await screen.findByText('일정 문의 답장');
-  await user.click(screen.getByRole('button',{name:/답장 초안/}));
-  await user.click(await screen.findByRole('button',{name:/일정 문의/}));
+  await user.click(screen.getByRole('button',{name:/업무 어시스턴트/}));
+  expect(within(screen.getByRole('region',{name:'원본 메일'})).getByText(mail.body)).toBeTruthy();
+  await user.click(screen.getByText('검토 및 발송'));
   return screen.getByRole('dialog');
 }
 
@@ -88,13 +92,15 @@ test('editing invalidates confirmation until saved, and approval uses the saved 
   const user=userEvent.setup();render(<App/>);
   let dialog=await openDraft(user);
   await user.click(within(dialog).getByRole('checkbox'));
-  const body=within(dialog).getByLabelText('답장 내용');
+  await user.click(within(dialog).getByLabelText('닫기'));
+  const body=screen.getByLabelText('답장 내용');
   await user.clear(body);await user.type(body,'오후 3시로 변경합니다.');
-  expect(within(dialog).getByRole('checkbox').checked).toBe(false);
-  expect(within(dialog).getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
-  await user.click(within(dialog).getByRole('button',{name:'수정 내용 저장'}));
+  expect(screen.getByText('검토 및 발송').disabled).toBe(true);
+  await user.click(screen.getByText('수정 내용 저장'));
   await waitFor(()=>expect(workflow.version).toBe(3));
+  await user.click(screen.getByText('검토 및 발송'));
   dialog=screen.getByRole('dialog');
+  expect(within(dialog).getByRole('checkbox').checked).toBe(false);
   await waitFor(()=>expect(within(dialog).getByRole('checkbox').disabled).toBe(false));
   await user.click(within(dialog).getByRole('checkbox'));
   await user.click(within(dialog).getByRole('button',{name:'승인하고 목업 발송'}));
@@ -251,3 +257,23 @@ test('combines status and priority selections and resets them',async()=>{
   await user.click(screen.getByText('필터 초기화'));
   expect(screen.getByText(task.content)).toBeTruthy();
 });
+
+test('mailbox opens assistant and required answers generate once without sending',async()=>{
+  workflow.status='waiting_user';
+  workflow.questions=['시간','장소'].map(prompt=>({question_id:prompt,prompt,required:true,answer_type:'text'}));
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/메일함/}));
+  await user.click(await screen.findByText(mail.subject));
+  await user.click(screen.getByText('답장 도우미로 열기'));
+  await user.type(await screen.findByLabelText(/시간.*필수/),'오후 2시');
+  expect(screen.getByText('지금 초안 생성').disabled).toBe(true);
+  await user.click(screen.getByRole('button',{name:/업무 보드/}));
+  await user.click(screen.getByRole('button',{name:/업무 어시스턴트/}));
+  expect(screen.getByLabelText(/시간.*필수/).value).toBe('오후 2시');
+  await user.type(screen.getByLabelText(/장소.*필수/),'회의실');
+  await screen.findByLabelText('답장 내용',{}, {timeout:3500});
+  expect(screen.getByText('회의실')).toBeTruthy();
+  expect(requests.filter(r=>r.path.endsWith('/answers'))).toHaveLength(1);
+  expect(requests.some(r=>r.path.endsWith('approve-and-send'))).toBe(false);
+},10000);
