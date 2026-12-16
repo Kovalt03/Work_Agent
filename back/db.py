@@ -108,6 +108,10 @@ def initialize():
         if not db.execute('SELECT 1 FROM schema_version WHERE version=9').fetchone():
             db.execute("ALTER TABLE boards ADD COLUMN description TEXT NOT NULL DEFAULT ''")
             db.execute('INSERT INTO schema_version VALUES(9)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=10').fetchone():
+            db.execute('ALTER TABLE tasks ADD COLUMN viewed_at TEXT')
+            db.execute('UPDATE tasks SET viewed_at=?', (now(),))
+            db.execute('INSERT INTO schema_version VALUES(10)')
 
 
 def enqueue(db, kind, entity_id, payload):

@@ -29,6 +29,10 @@ beforeEach(() => {
     requests.push({path,method:options.method||'GET',body});
     let data;
     if(path==='/tasks')data={items:boardTasks,boards};
+    else if(path==='/tasks/t1/viewed'){
+      data={viewed_at:'2026-12-01'};
+      boardTasks=boardTasks.map(t=>t.id==='t1'?{...t,...data}:t);
+    }
     else if(path==='/tasks/t1'){data={...task,status:body.status,archived_board_id:null};boardTasks=[data];}
     else if(path==='/boards/1'){data={...boards[0],...body};boards=[data];}
     else if(path==='/boards'){
@@ -179,7 +183,8 @@ test('archived task waits for confirmation and opens on active board despite pre
   boardTasks=[{...task,status:'done',archived_board_id:1}];
   const user=userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByText('완료됨'));
+  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  await user.click(screen.getByRole('button',{name:'완료'}));
   await user.click(screen.getByRole('button',{name:/백로그/}));
   await user.click(screen.getByText(task.content));
   await user.selectOptions(screen.getByLabelText('처리 상태'),'todo');
@@ -205,4 +210,44 @@ test('active board name and description are editable',async()=>{
   await user.click(screen.getByText('변경 저장'));
   expect(await screen.findByText('운영팀')).toBeTruthy();
   expect(screen.getByText('주간 정리')).toBeTruthy();
+});
+
+test('sidebar summary filters active board tasks from another page', async()=>{
+  const user=userEvent.setup();
+  render(<App/>);
+  await screen.findByText(task.content);
+  const summary=within(screen.getByRole('region',{name:'업무 진행 현황'}));
+  expect(summary.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
+  await user.click(screen.getByRole('button',{name:/메일함/}));
+  await user.click(summary.getByRole('button',{name:/빠르게 처리 가능 1/}));
+  expect(await screen.findByText(task.content)).toBeTruthy();
+  expect(screen.getByRole('button',{name:'빠른 처리'}).getAttribute('aria-pressed')).toBe('true');
+});
+
+test('unread filter retains the detail while first view clears NEW',async()=>{
+  boardTasks=[{...task,viewed_at:null},{...task,id:'other',content:'확인한 업무',viewed_at:'2026-01-01'}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByRole('button',{name:'미확인 1'}));
+  expect(screen.queryByText('확인한 업무')).toBeNull();
+  await user.click(screen.getByText('NEW'));
+  await screen.findByRole('button',{name:'미확인 0'});
+  expect(screen.queryByText('NEW')).toBeNull();
+  await user.click(screen.getByText('상세 닫기'));
+  await user.click(screen.getByText('필터 초기화'));
+  expect(screen.getByText(task.content)).toBeTruthy();
+  expect(screen.queryByRole('combobox',{name:'묶어보기'})).toBeNull();
+});
+
+test('combines status and priority selections and resets them',async()=>{
+  boardTasks=[task,{...task,id:'two',content:'진행 업무',status:'in_progress',priority:'P1'}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  const drawer=within(screen.getByRole('region',{name:'업무 필터'}));
+  for(const name of ['진행 중','할 일','P1']) await user.click(drawer.getByRole('button',{name}));
+  expect(screen.queryByText(task.content)).toBeNull();
+  expect(screen.getByText('진행 업무')).toBeTruthy();
+  await user.click(screen.getByText('필터 초기화'));
+  expect(screen.getByText(task.content)).toBeTruthy();
 });

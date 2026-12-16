@@ -213,6 +213,13 @@ def review_classification(sid: str, request: ClassificationReview):
     return classification.review(sid,request)
 
 
+@app.put('/api/tasks/{tid}/viewed')
+def mark_task_viewed(tid: str):
+    with connection(True) as db:
+        db.execute('UPDATE tasks SET viewed_at=? WHERE id=? AND viewed_at IS NULL', (now(), tid))
+        return {'viewed_at': service.row(db, 'tasks', tid)['viewed_at']}
+
+
 @app.patch('/api/tasks/{tid}')
 def task_update(tid: str, patch: TaskPatch):
     return service.update_task(tid, patch)

@@ -18,13 +18,25 @@ export function matchesTask(task, filter, query) {
   return statusMatch && task.content.toLowerCase().includes(query.trim().toLowerCase());
 }
 
-export function TaskStatusSummary({ tasks, onFilter }) {
+export function TaskStatusSummary({ tasks, onFilter, answers = 0, onAnswers }) {
   const active = tasks.filter(t => t.status !== 'cancelled');
   const completed = active.filter(t => t.status === 'done').length;
   const percentage = active.length ? Math.round(completed / active.length * 100) : 0;
+  const open = active.filter(t => t.status !== 'done');
+  const urgent = open.filter(t => ['P0','P1'].includes(t.priority)).length;
+  const quick = open.filter(t => t.priority_result?.quick_win).length;
   return <section className="progress-overview" aria-label="업무 진행 현황">
-    <div className="progress-heading"><div><strong>업무 진행 현황</strong><p>완료 {completed} / 관리 대상 {active.length}건 · 제외 업무는 집계하지 않아요.</p></div><b>{percentage}%</b></div>
+    <div className="progress-heading"><strong>업무 진행 현황</strong><b>{percentage}%</b></div>
     <div className="completion-track" role="progressbar" aria-label="업무 완료율" aria-valuenow={percentage} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }}/></div>
+    <div className="progress-totals">
+      <button onClick={()=>onFilter('open')}>진행할 업무 <strong>{open.length}</strong></button>
+      <span title="제외 업무는 집계하지 않습니다">완료 {completed}/{active.length}</span>
+    </div>
+    <div className="progress-metrics">
+      <span>우선 확인 (P0·P1) <strong>{urgent}</strong></span>
+      <button onClick={()=>onFilter('quick')}>빠르게 처리 가능 <strong>{quick}</strong></button>
+      <button onClick={onAnswers}>답변 대기 중 <strong>{answers}</strong></button>
+    </div>
     <div className="status-counts">{Object.entries(taskStatuses).filter(([id]) => id !== 'cancelled').map(([id, title]) =>
       <button key={id} className={`status-count ${id}`} onClick={() => onFilter(id)}><i/>{title}<strong>{tasks.filter(t => t.status === id).length}</strong></button>
     )}</div>
