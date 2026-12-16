@@ -59,7 +59,7 @@ export function ReplyAssistant({data, replies, selectedId, select, renderEditor,
         <option value="">모든 상태</option>
         {Object.entries(states).map(([id,label])=><option key={id} value={id}>{label}</option>)}
       </select>
-      {list.length ? list : <p>{replies.length?'검색 조건에 맞는 메일이 없습니다.':'답장을 기다리는 메일이 없습니다.'}</p>}
+      <div className="reply-options">{list.length ? list : <p>{replies.length?'검색 조건에 맞는 메일이 없습니다.':'답장을 기다리는 메일이 없습니다.'}</p>}</div>
       <button className="secondary" onClick={openInbox}><Inbox size={15}/> 메일함에서 추가</button>
     </section>
     {selected && mail ? <React.Fragment key={selected.id}>

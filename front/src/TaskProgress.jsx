@@ -34,7 +34,7 @@ export function TaskStatusSummary({ tasks, onFilter, answers = 0, onAnswers }) {
       <span title="제외 업무는 집계하지 않습니다">완료 {completed}/{active.length}</span>
     </div>
     <div className="progress-metrics">
-      <span>우선 확인 (P0·P1) <strong>{urgent}</strong></span>
+      <button onClick={()=>onFilter('urgent')}>우선 확인 (P0·P1) <strong>{urgent}</strong></button>
       <button onClick={()=>onFilter('quick')}>빠르게 처리 가능 <strong>{quick}</strong></button>
       <button onClick={onAnswers}>답변 대기 중 <strong>{answers}</strong></button>
     </div>

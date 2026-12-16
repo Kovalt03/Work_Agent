@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {CalendarDays,Pencil,Tags,X,MessageCircle} from 'lucide-react';
+import {CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
 import {api} from './api';
 import {taskStatuses} from './TaskProgress';
 import Classifications from './Classifications';
@@ -61,10 +61,6 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
       <CardForm task={editing} busy={busy||locked} cancel={()=>edit(null)} save={async body=>{
         if(await act(()=>api('/tasks/'+task.id,{method:'PATCH',body}),'업무를 저장했습니다.')) edit(null);
       }}/>
-      <details><summary>프로젝트 · 태그 관리</summary>
-        <p className="hint">분류 변경은 즉시 저장됩니다.</p>
-        <Classifications task={task} catalog={data.classification} act={act} busy={busy}/>
-      </details>
     </> : <>
       <h2>{task.content}</h2>
       <div className="detail-badges"><span className="filter-pill" data-state={task.status}>{taskStatuses[task.status]}</span>
@@ -74,15 +70,13 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
       <dl>
         <dt><CalendarDays size={16}/> 마감일</dt>
         <dd>{task.due_at?new Date(task.due_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'미지정'}</dd>
-        <dt><Tags size={16}/> 태그</dt>
-        <dd>{task.labels.map(l=><span key={l.id} className={'classification-chip '+l.kind}>#{l.name}</span>)}
-          {!task.labels.length && '없음'}{task.suggestionCount>0 && <button className="quiet" onClick={()=>edit(task)}>추천 {task.suggestionCount}건</button>}</dd>
       </dl>
       <h3>업무 내용</h3>
       <p>{task.description||'등록된 내용이 없습니다.'}</p>
-      {task.archived_board_id && <label>처리 상태<select value={task.status} disabled={busy||locked} onChange={e=>onTransfer(e.target.value)}>
-        {Object.entries(taskStatuses).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select></label>}
+      {task.archived_board_id && <div className="archive-transfer"><label htmlFor="archive-status">처리 상태</label><select id="archive-status" aria-describedby="transfer-help" value={task.status} disabled={busy||locked} onChange={e=>onTransfer(e.target.value)}>
+        {Object.entries(taskStatuses).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select><small id="transfer-help">상태를 바꾸면 현재 보드로 이동할지 확인합니다.</small></div>}
     </>}
+    <Classifications task={task} catalog={data.classification} act={act} busy={busy}/>
   </section>;
 }
 

@@ -135,12 +135,18 @@ test('board opens inline task management without a modal',async()=>{
   await user.click(await screen.findByRole('button',{name:/P2 일정 문의 답장 할 일/}));
   const panel=screen.getByRole('complementary',{name:'업무 상세 패널'});
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(within(panel).getByText('관련 메일 · 1').closest('details').open).toBe(false);
-  await user.click(within(panel).getByText('관련 메일 · 1'));
-  expect(await within(panel).findByText('일정을 알려주세요')).toBeTruthy();
-  await user.click(within(panel).getByText(/질문 · 답변 · 답장 ·/));
-  expect(within(panel).getByLabelText('답장 내용').value).toBe('화요일 오후 2시 가능합니다.');
-  expect(within(panel).getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
+  expect(requests.some(r=>r.path==='/mails/m1')).toBe(false);
+  await user.click(within(panel).getByText('분석 근거'));
+  expect(within(panel).getByText('간단한 답장 업무')).toBeTruthy();
+  await user.click(within(panel).getByRole('button',{name:/원문 보기/}));
+  expect(await within(screen.getByRole('dialog')).findByText(mail.body)).toBeTruthy();
+  await user.keyboard('{Escape}');
+  await user.click(within(panel).getByRole('button',{name:/답장 도우미 열기/}));
+  expect(requests.some(r=>r.path==='/mails/m1/reply')).toBe(false);
+  const editor=within(screen.getByRole('region',{name:'답장 작성'}));
+  expect(editor.getByLabelText('답장 내용').value).toBe('화요일 오후 2시 가능합니다.');
+  await user.click(editor.getByRole('button',{name:'검토 및 발송'}));
+  expect(screen.getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
 });
 
 test('old detail URLs fall back to the board without removed navigation or controls',async()=>{
@@ -312,4 +318,25 @@ test('sent task can be deferred then completed from sent mail',async()=>{
   await user.click(screen.getByText('선택한 업무 완료 (1)'));
   await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
   expect(requests.find(r=>r.path.endsWith('/resolve')).body).toEqual({complete:{t1:1}});
+});
+
+test('backlog sorts completed work and keeps the search when closing detail',async()=>{
+  boards=[{id:2,name:'현재'}, {...boards[0],closed_at:'2026-01-31'}];
+  const archived={...task,status:'done',archived_board_id:1,description:'자료 정리'};
+  boardTasks=[{...archived,completed_at:'2026-01-02',content:'가이드'},
+    {...archived,id:'t2',completed_at:'2026-01-04',content:'보고서'}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/백로그/}));
+  const list=within(screen.getByRole('region',{name:'완료 업무'}));
+  const first=()=>list.getAllByRole('button')[0].textContent;
+  expect(first()).toContain('보고서');
+  await user.selectOptions(list.getByLabelText('완료 업무 정렬'),'old');
+  expect(first()).toContain('가이드');
+  await user.type(list.getByLabelText('백로그 검색'),'자료');
+  await user.click(list.getByText('가이드'));
+  await user.click(screen.getByLabelText('상세 닫기'));
+  expect(screen.queryByLabelText('백로그 업무 상세')).toBeNull();
+  expect(list.getByLabelText('백로그 검색').value).toBe('자료');
+  expect(first()).toContain('가이드');
 });

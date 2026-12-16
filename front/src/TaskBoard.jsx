@@ -60,6 +60,7 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, ad
           {task.viewed_at===null && <span className="new-task">NEW</span>}
           <span className={'priority '+task.priority}>{task.priority}</span>
           {task.status === 'waiting' && <span className="badge amber">회신 대기</span>}
+          {task.flags?.reply && <span className="reply-flag">답장 필요</span>}
           {task.suggestionCount > 0 && <span className="badge amber">분류 제안 {task.suggestionCount}</span>}
         </span>
         <strong>{task.content}</strong>
@@ -67,7 +68,7 @@ export function Kanban({tasks, activeId, onOpen, canMove, onMove, onPriority, ad
           <span key={label.id} className={'classification-chip '+label.kind}>#{label.name}</span>)}</span>}
       </button>
       <footer>
-        <small>{task.due_at ? new Date(task.due_at).toLocaleDateString('ko-KR') : '마감 없음'}</small>
+        <small className={task.flags?.overdue?'late':task.flags?.today?'due-today':''} title={task.due_at?new Date(task.due_at).toLocaleString('ko-KR'):undefined}>{task.flags?.overdue?'기한 초과':task.flags?.today?'오늘 '+new Date(task.due_at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false}):task.due_at ? new Date(task.due_at).toLocaleDateString('ko-KR') : '마감 없음'}</small>
         {!!task.comments?.length && <small><MessageCircle size={13}/> {task.comments.length}</small>}
         {task.mail_id && <Mail size={14}/>}
         <select data-state={task.status} aria-label={task.content+' 상태 변경'} disabled={!movable} value={task.status}

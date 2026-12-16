@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Plus, Pencil, CalendarDays, CheckCircle2} from 'lucide-react';
+import {Plus, Pencil, CalendarDays, CheckCircle2, Search, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
 
 export function period(board) {
   return board.start_date ? `${board.start_date} ~ ${board.end_date}` : '일정 미지정';
@@ -48,40 +48,87 @@ export function BoardHeader({board, tasks, busy, create, saveBoard,draft,setDraf
   </section>;
 }
 
-export function Backlog({boards, tasks, renderDetail}) {
-  const [boardId, choose] = useState(null);
-  const [taskId, open] = useState(null);
-  const [search, setSearch] = useState('');
-  const needle = search.trim().toLocaleLowerCase();
-  const names = new Map(boards.map(b=>[b.id,b.name]));
-  const matches = tasks.filter(t=>[t.content,names.get(t.archived_board_id),...t.labels.map(l=>l.name)]
-    .some(text=>text?.toLocaleLowerCase().includes(needle)));
-  const rows = matches.filter(t=>!boardId || t.archived_board_id===boardId)
-    .sort((a,b)=>(b.completed_at||'').localeCompare(a.completed_at||''));
-  const selected = rows.find(t=>t.id===taskId);
-  return <div className="archive-layout">
+function archiveDate(value) {
+  return value ? new Date(value).toLocaleDateString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit'}) : '—';
+}
+
+export function Backlog({boards,tasks,renderDetail}) {
+  const [boardId,choose]=useState(null);
+  const [taskId,open]=useState(null);
+  const [search,setSearch]=useState('');
+  const [order,sort]=useState('recent');
+  const board=boards.find(b=>b.id===boardId);
+  const names=new Map(boards.map(b=>[b.id,b.name]));
+  const needle=search.trim().toLowerCase();
+  const counts=new Map();
+  const matches=tasks.filter(t=>{
+    const hit=[t.content,t.description,names.get(t.archived_board_id),...t.labels.map(l=>l.name)]
+      .some(text=>text?.toLowerCase().includes(needle));
+    if(hit)counts.set(t.archived_board_id,(counts.get(t.archived_board_id)||0)+1);
+    return hit;
+  });
+  const rows=matches.filter(t=>!board || t.archived_board_id===board.id).sort((a,b)=>{
+    if(order==='title')return a.content.localeCompare(b.content,'ko');
+    const delta=(Date.parse(b.completed_at)||0)-(Date.parse(a.completed_at)||0);
+    return order==='recent'?delta:-delta;
+  });
+  const selected=rows.find(t=>t.id===taskId);
+  const empty=!boards.length?'아직 종료된 보드가 없습니다':needle?'검색 결과가 없습니다':'완료된 업무가 없습니다';
+  return <div className={'archive-layout'+(selected?' inspecting':'')}>
     <section aria-label="이전 보드" className="archive-index">
-      {[{id:null,name:'전체 보드'},...boards].map(b=>
-        <button key={b.id??'all'} aria-pressed={boardId===b.id} onClick={()=>{choose(b.id);open(null);}}>
-          <span>{b.name}{b.id && <small>#{b.id} · {period(b)}<br/>{new Date(b.closed_at).toLocaleDateString('ko-KR')} 종료</small>}</span>
-          <b>{b.id ? matches.filter(t=>t.archived_board_id===b.id).length : matches.length}</b>
+      <h2><Layers3 size={17}/> 이전 보드 <b>{boards.length}</b></h2>
+      <div className="archive-choices">
+        {[{id:null,name:'전체 보드'},...boards].map(b=>
+          <button key={b.id??'all'} aria-pressed={boardId===b.id}
+            onClick={()=>{choose(b.id);open(null);}}>
+            <span>{b.name}
+              {b.id && <small>{b.start_date?period(b):archiveDate(b.closed_at)+' 종료'}</small>}
+            </span>
+            <b>{b.id?(counts.get(b.id)||0):matches.length}</b>
+          </button>)}
+      </div>
+    </section>
+    <section className="archive-main" aria-label="완료 업무">
+      <div className="archive-heading">
+        <h2>{board?.name||'전체 보드'} <b>완료 {rows.length}건</b></h2>
+        {board && <p>{archiveDate(board.closed_at)} 종료{board.description && ' · '+board.description}</p>}
+        <div className="archive-tools">
+          <label className="search"><Search size={17}/><input type="search" aria-label="백로그 검색"
+            placeholder="제목, 내용, 보드, 태그 검색" value={search}
+            onChange={e=>{setSearch(e.target.value);open(null);}}/></label>
+          <label className="archive-sort"><ArrowUpDown size={15}/>
+            <select aria-label="완료 업무 정렬" value={order} onChange={e=>sort(e.target.value)}>
+              <option value="recent">최근 완료순</option><option value="old">오래된 순</option>
+              <option value="title">제목순</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      {!rows.length ? <div className="empty">
+        <Archive size={34}/><h3>{empty}</h3>
+        <p>{!boards.length?'새 보드를 만들면 이전 보드의 완료 업무가 여기에 모입니다.':
+          needle?'다른 검색어를 입력하거나 보드를 변경해 보세요.':'다른 보드를 선택해 보세요.'}</p>
+        {needle && <button className="secondary" onClick={()=>setSearch('')}>검색 지우기</button>}
+      </div> : <>
+        <div className="archive-columns" aria-hidden="true"><span>업무</span><span>우선순위</span><span>완료일</span></div>
+        {rows.map(t=><button className="archive-row" key={t.id} aria-expanded={selected===t}
+          onClick={()=>open(selected===t?null:t.id)}>
+          <CheckCircle2 size={18}/>
+          <span className="archive-title"><strong>{t.content}</strong>
+            <span className="archive-meta">
+              {!board && <span>{names.get(t.archived_board_id)}</span>}
+              {t.labels.map(l=><span className={'classification-chip '+l.kind} key={l.id}>#{l.name}</span>)}
+              {!!t.comments.length && <span><MessageCircle size={13}/> {t.comments.length}</span>}
+            </span>
+          </span>
+          <span className={'priority '+t.priority}>{t.priority}</span>
+          <time dateTime={t.completed_at||undefined}>{archiveDate(t.completed_at)}</time>
+          <ChevronRight size={16}/>
         </button>)}
+      </>}
     </section>
-    <section className="archive-main">
-      <input type="search" aria-label="백로그 검색" placeholder="업무 내용, 보드 이름, 태그 검색"
-        value={search} onChange={e=>{setSearch(e.target.value);open(null);}}/>
-      <h2>{names.get(boardId)||'전체 보드'} · 완료 {rows.length}건</h2>
-      {!rows.length && <p>{boards.length ? '조건에 맞는 완료 업무가 없습니다.' : '새 보드를 만들면 이전 보드의 완료 업무가 여기에 표시됩니다.'}</p>}
-      {rows.map(t=><React.Fragment key={t.id}>
-        <button className="archive-row" aria-expanded={selected===t} onClick={()=>open(selected===t?null:t.id)}>
-          <CheckCircle2 size={18}/><span>{t.content}<small>{names.get(t.archived_board_id)} · {t.priority} {t.labels.map(l=>' #'+l.name).join('')}</small></span>
-          <time>{t.completed_at && new Date(t.completed_at).toLocaleDateString('ko-KR')}</time>
-        </button>
-        {selected===t && <div className="compact-board">
-          <p>완료 상태를 변경하면 이 업무는 현재 보드로 돌아갑니다.</p>
-          {renderDetail(t)}
-        </div>}
-      </React.Fragment>)}
-    </section>
+    {selected && <aside key={selected.id} className="archive-detail board-detail compact-board" aria-label="백로그 업무 상세">
+      {renderDetail(selected,()=>open(null))}
+    </aside>}
   </div>;
 }
