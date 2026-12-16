@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
+import { BoardHeader, Backlog } from "./Boards";
+import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
 import Classifications from './Classifications';
@@ -22,6 +23,7 @@ function taskLocked(task, workflows) {
 
 export default function App() {
   const [boardTaskId, setBoardTaskId] = useState(null);
+  const [folder,setFolder] = useState('inbox');
   const [page, setPage] = useState('tasks');
   const [projectFilter,setProjectFilter]=useState('');
   const [tagFilters,setTagFilters]=useState([]);
@@ -29,7 +31,7 @@ export default function App() {
   const [pendingOnly,setPendingOnly]=useState(false);
   const [sortOrder, setSortOrder] = useState('priority');
   useEffect(()=>{if(window.location.hash.startsWith('#/tasks/'))window.history.replaceState({},'',window.location.pathname+window.location.search);},[]);
-  const [data, setData] = useState({ tasks:[], mails:[], workflows:[], deliveries:[], notifications:[], classification:{labels:[],assignments:[],suggestions:[]}, unread:0 });
+  const [data, setData] = useState({ boards:[], tasks:[], mails:[], workflows:[], deliveries:[], notifications:[], classification:{labels:[],assignments:[],suggestions:[]}, unread:0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -42,7 +44,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const [tasks,mails,workflows,deliveries,notifications,classification] = await Promise.all(['/tasks','/mails','/reply-workflows','/deliveries','/notifications','/classifications'].map(p => api(p)));
-      setData({tasks:tasks.items,mails:mails.items,workflows:workflows.items,deliveries:deliveries.items,notifications:notifications.items,unread:notifications.unread_count,classification});
+      setData({boards:tasks.boards||[],tasks:tasks.items,mails:mails.items,workflows:workflows.items,deliveries:deliveries.items,notifications:notifications.items,unread:notifications.unread_count,classification});
     } catch(e) { setError(e.message); }
     finally { setLoading(false); }
   }, []);
@@ -67,13 +69,28 @@ export default function App() {
     catch(e) { setError(e.message); return false; }
     finally { setBusy(false); }
   };
-  const canonicalTasks = data.tasks.filter(t=>!t.merged_into).map(t=>({...t,labels:data.classification.assignments.filter(a=>a.task_id===t.id).map(a=>data.classification.labels.find(l=>l.id===a.label_id)).filter(Boolean),suggestionCount:data.classification.suggestions.filter(s=>s.task_id===t.id).length}));
+  const allTasks = data.tasks.filter(t=>!t.merged_into).map(t=>({...t,labels:data.classification.assignments.filter(a=>a.task_id===t.id).map(a=>data.classification.labels.find(l=>l.id===a.label_id)).filter(Boolean),suggestionCount:data.classification.suggestions.filter(s=>s.task_id===t.id).length}));
+  const canonicalTasks = allTasks.filter(t=>!t.archived_board_id);
+  const archived = allTasks.filter(t=>t.archived_board_id);
+  const currentBoard = data.boards.find(b=>!b.closed_at);
+  const createBoard = async (name,current_id,dates) => {
+    const ok = await act(()=>api('/boards',{method:'POST',body:{name,current_id,...dates}}),'새 보드를 생성했습니다.');
+    if (ok) {
+      setBoardTaskId(null);
+      setQuery('');
+      setFilter('board');
+      setTagFilters([]);
+      setPendingOnly(false);
+      setProjectFilter('');
+    }
+    return ok;
+  };
   const openTasks = canonicalTasks.filter(t => !['done','cancelled'].includes(t.status));
   const visibleTasks = sortTasks(canonicalTasks.filter(t => matchesTask(t, filter, query)&&(!projectFilter||t.labels.some(l=>l.id===projectFilter))&&matchesTags(t.labels,tagFilters,tagMatch)&&(!pendingOnly||t.suggestionCount>0)), data.mails, sortOrder);
   const waiting = data.workflows.filter(w => w.status === 'waiting_user');
   const drafts = data.workflows.filter(w => ['merge_review','draft_ready','generating','planning','generation_failed'].includes(w.status));
-  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['mails','메일함',Inbox,data.mails.length], ['questions','답변 대기',MessageSquareText,waiting.length], ['drafts','답장 초안',Sparkles,drafts.length], ['sent','발신함',Send,data.deliveries.length] ];
-  const titles = { tasks:['업무의 다음 순서, 한눈에.','메일은 Orbit이 정리할게요. 지금 필요한 업무에 집중하세요.'], mails:['메일에서 시작되는 업무','메일 원문과 분석 결과를 함께 확인하세요.'], questions:['짧은 답변으로, 업무를 앞으로.','부족한 정보만 알려주시면 답장 초안이 준비됩니다.'], drafts:['답장은 준비됐어요.','내용을 확인하고 수정한 뒤, 승인하여 전송하세요.'], sent:['보낸 답장을 한곳에.','사용자가 승인한 내용과 발송 결과를 확인하세요.'] };
+  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['backlog','백로그',Archive,archived.length], ['mails','메일함',Inbox,data.mails.length], ['questions','답변 대기',MessageSquareText,waiting.length], ['drafts','답장 초안',Sparkles,drafts.length] ];
+  const titles = { tasks:['업무의 다음 순서, 한눈에.','메일은 Orbit이 정리할게요. 지금 필요한 업무에 집중하세요.'], mails:['메일에서 시작되는 업무','메일 원문과 분석 결과를 함께 확인하세요.'], questions:['짧은 답변으로, 업무를 앞으로.','부족한 정보만 알려주시면 답장 초안이 준비됩니다.'], drafts:['답장은 준비됐어요.','내용을 확인하고 수정한 뒤, 승인하여 전송하세요.'], backlog:['백로그','이전 보드에서 완료한 업무를 검색하고 관리하세요.'] };
   const workflow = selected?.kind === 'workflow' ? data.workflows.find(w => w.id === selected.id) : null;
   const renderTaskPanel = detailTask => {
     const sourceIds = data.tasks.filter(t=>t.id===detailTask.id||t.merged_into===detailTask.id).map(t=>t.id);
@@ -106,6 +123,8 @@ export default function App() {
         {error && <div className="error app-error" role="alert">{error}<button onClick={() => setError('')} aria-label="오류 닫기"><X size={16}/></button></div>}
         <div className="demo-note"><span><Sparkles size={16}/>로컬 MVP</span> 목업 Agent가 분석하고, 승인한 답장은 로컬 발신함에 저장됩니다. 외부 메일은 발송하지 않습니다.</div>
         {page === 'tasks' && <>
+          {currentBoard && <BoardHeader board={currentBoard}
+            saveSchedule={(id,body)=>act(()=>api(`/boards/${id}/schedule`,{method:'PATCH',body}),'일정을 저장했습니다.')} tasks={canonicalTasks} busy={busy} create={createBoard}/>}
           <section className="stats-grid">
             <Stat title="진행할 업무" value={openTasks.length} icon={Layers3} note="메일에서 추출한 업무"/>
             <Stat title="먼저 확인할 업무" value={openTasks.filter(t => ['P0','P1'].includes(t.priority)).length} icon={Zap} note="P0 · P1 우선순위" tone="amber"/>
@@ -131,13 +150,21 @@ export default function App() {
             }), '상태를 변경했습니다.')} sortOrder={sortOrder} setSortOrder={setSortOrder} activeId={data.tasks.find(t=>t.id===boardTaskId)?.merged_into||boardTaskId} onOpen={setBoardTaskId} renderDetail={renderTaskPanel}/>}
 
         </>}
-        {page === 'mails' && <><div className="toolbar"><h2>받은 메일 <span>{data.mails.length}</span></h2><SearchBox query={query} setQuery={setQuery}/></div><div className="list-panel">{data.mails.filter(m => (m.subject+m.sender.name).includes(query)).map(m => <button className="mail-row" key={m.id} onClick={() => setSelected({kind:'mail',id:m.id})}><span className="mail-icon"><Mail size={21}/></span><div><strong>{m.subject || '(제목 없음)'}</strong><p>{m.sender.name} · {m.sender.email}</p></div><Badge tone={m.analysis_status === 'failed' ? 'red' : ''}>{labels[m.analysis_status]}</Badge><time>{fmt(m.received_at)}</time><ChevronRight size={18}/></button>)}</div>{!data.mails.length && <Empty title="메일함이 비어 있어요" description="테스트 메일을 추가해 첫 업무를 만들어 보세요."/>}</>}
+        {page==='backlog' && <Backlog boards={data.boards.filter(b=>b.closed_at)} tasks={archived} renderDetail={renderTaskPanel}/>}
+        {page==='mails' && <Mailbox data={data} folder={folder} changeFolder={setFolder} select={setSelected}/>}
         {['questions','drafts'].includes(page) && <div className="workflow-list">{(page === 'questions' ? waiting : drafts).map(w => <button className="workflow-card" key={w.id} onClick={() => setSelected({kind:'workflow',id:w.id})}><span className="workflow-icon">{page === 'questions' ? <CircleHelp/> : <Sparkles/>}</span><div><Badge tone="green">{labels[w.status]}</Badge><h3>{w.subject}</h3><p>{w.status === 'waiting_user' ? `${w.questions.length}개의 정보만 알려주세요.` : '답장 내용과 수신자를 확인해 주세요.'}</p></div><ArrowRight size={21}/></button>)}{!(page === 'questions' ? waiting : drafts).length && <Empty title={page === 'questions' ? '기다리는 질문이 없어요' : '검토할 초안이 없어요'} description="새 메일을 분석하면 필요한 질문과 답장 초안이 여기에 표시됩니다." icon={Sparkles}/>}</div>}
-        {page === 'sent' && <div className="list-panel">{data.deliveries.map(d => <button className="mail-row" key={d.id} onClick={() => setSelected({kind:'workflow',id:d.workflow_id})}><span className="mail-icon"><Send size={21}/></span><div><strong>{d.snapshot.subject}</strong><p>받는 사람: {d.snapshot.to.join(', ')}</p></div><Badge tone={d.status === 'sent' ? 'green' : 'amber'}>{labels[d.status]}</Badge><time>{fmt(d.created_at)}</time></button>)}{!data.deliveries.length && <Empty title="아직 보낸 답장이 없어요" description="초안을 확인하고 승인하면 이곳에서 발송 내역을 확인할 수 있어요." icon={Send}/>}</div>}
         <footer className="page-footer"><ShieldCheck size={14}/> Agent는 제안하고, 최종 결정은 사용자가 합니다.<span>Orbit · Local MVP</span></footer>
       </div>
     </main>
     {toast && <div className="toast" role="status"><Check size={18}/>{toast}</div>}
+    {selected?.kind==='delivery' && <Modal title="보낸 메일" onClose={()=>setSelected(null)}>
+      <h2>{selected.snapshot.subject}</h2>
+      <p>받는 사람 · {selected.snapshot.to.join(', ')}</p>
+      {!!selected.snapshot.cc?.length && <p>참조 · {selected.snapshot.cc.join(', ')}</p>}
+      <p>{labels[selected.status]||selected.status} · {fmt(selected.created_at)}</p>
+      <pre className="mail-body">{selected.snapshot.body}</pre>
+      <button className="secondary" onClick={()=>setSelected({kind:'workflow',id:selected.workflow_id})}>관련 답장 보기</button>
+    </Modal>}
     {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}><Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
     {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}><MailDetail id={selected.id} act={act} busy={busy}/></Modal>}
     {workflow && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={data} act={act} busy={busy}/></Modal>}
@@ -218,4 +245,38 @@ function Workflow({workflow:w,data,act,busy}) {
     {!locked&&w.status!=='cancelled'&&<button className="quiet" disabled={busy} onClick={()=>act(()=>api(`/reply-workflows/${w.id}/cancel`,{method:'POST',body:{expected_version:w.version}}),'답장 준비를 취소했습니다.')}>답장 준비 취소</button>}
     {w.status==='cancelled'&&<p className="subtle">직접 처리해야 하는 업무이거나 답장 준비가 취소되었습니다. 업무 보드에서 상태를 관리할 수 있습니다.</p>}
   </div>;
+}
+
+function Mailbox({data,folder,changeFolder,select}) {
+  const [search,setSearch] = useState('');
+  const inbox = folder==='inbox';
+  const rows = (inbox ? data.mails : data.deliveries).filter(item=>{
+    const fields = inbox ? [item.subject,item.sender.name,item.sender.email] :
+      [item.snapshot.subject,...item.snapshot.to,item.snapshot.body];
+    return fields.join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+  });
+  return <>
+    <div className="toolbar">
+      <div className="tabs">{[['inbox','받은 메일',data.mails.length],['sent','보낸 메일',data.deliveries.length]].map(([id,title,count])=>
+        <button key={id} aria-pressed={folder===id} className={folder===id?'selected':''}
+          onClick={()=>{changeFolder(id);setSearch('');}}>{title} · {count}</button>)}</div>
+      <label className="search"><Search size={16}/><input type="search" aria-label="메일 검색"
+        placeholder={inbox?'제목, 보낸 사람 검색':'제목, 받는 사람, 본문 검색'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+    </div>
+    <div className="list-panel">
+      {rows.map(item=>{
+        const status = inbox ? item.analysis_status : item.status;
+        return <button className="mail-row" key={item.id} onClick={()=>select(inbox ?
+          {kind:'mail',id:item.id} : {...item,kind:'delivery'})}>
+          <span className="mail-icon">{inbox?<Mail size={21}/>:<Send size={21}/>}</span>
+          <div><strong>{(inbox?item.subject:item.snapshot.subject)||'(제목 없음)'}</strong>
+            <p>{inbox ? item.sender.name+' · '+item.sender.email : '받는 사람 · '+item.snapshot.to.join(', ')}</p></div>
+          <Badge tone={status==='failed'?'red':inbox?'':status==='sent'?'green':'amber'}>{labels[status]||status}</Badge>
+          <time>{fmt(inbox?item.received_at:item.created_at)}</time><ChevronRight size={18}/>
+        </button>;
+      })}
+    </div>
+    {!rows.length && <Empty title={search?'검색 결과가 없습니다':inbox?'받은 메일이 없습니다':'보낸 메일이 없습니다'}
+      description={search?'다른 검색어를 입력해 보세요.':inbox?'테스트 메일을 추가해 보세요.':'승인한 답장의 발송 내역이 여기에 표시됩니다.'}/>}
+  </>;
 }

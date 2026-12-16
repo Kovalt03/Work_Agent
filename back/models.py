@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 import re
@@ -162,3 +162,21 @@ class ClassificationReview(Strict):
 
 class ClassificationBatch(Strict):
     label_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class BoardSchedule(Strict):
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @model_validator(mode='after')
+    def check_range(self):
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError('시작일과 종료일을 모두 선택하세요.')
+        if self.start_date and self.end_date < self.start_date:
+            raise ValueError('종료일은 시작일보다 빠를 수 없습니다.')
+        return self
+
+
+class BoardCreate(BoardSchedule):
+    name: str = Field(min_length=1, max_length=80)
+    current_id: int = Field(gt=0)

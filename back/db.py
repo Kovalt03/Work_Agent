@@ -85,6 +85,28 @@ def initialize():
             db.execute('INSERT INTO schema_version VALUES(6)')
 
 
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=7').fetchone():
+            db.execute('CREATE TABLE boards (id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)')
+            db.execute("INSERT INTO boards(name,created_at) VALUES('첫 번째 보드',?)", (now(),))
+            # Only completed tasks on closed boards need explicit membership.
+            db.execute('ALTER TABLE tasks ADD COLUMN archived_board_id INTEGER REFERENCES boards(id)')
+            db.execute("""CREATE TRIGGER return_to_current_board AFTER UPDATE OF status ON tasks
+                WHEN NEW.archived_board_id IS NOT NULL AND NEW.status != 'done'
+                BEGIN UPDATE tasks SET archived_board_id=NULL WHERE id=NEW.id; END""")
+            db.execute('INSERT INTO schema_version VALUES(7)')
+
+
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=8').fetchone():
+            db.execute('ALTER TABLE boards ADD COLUMN start_date TEXT')
+            db.execute('ALTER TABLE boards ADD COLUMN end_date TEXT')
+            db.execute('ALTER TABLE boards ADD COLUMN closed_at TEXT')
+            db.execute("""UPDATE boards SET closed_at=(
+                SELECT newer.created_at FROM boards newer WHERE newer.id>boards.id ORDER BY newer.id LIMIT 1
+            )""")
+            db.execute('CREATE UNIQUE INDEX one_active_board ON boards((1)) WHERE closed_at IS NULL')
+            db.execute('INSERT INTO schema_version VALUES(8)')
+
+
 def enqueue(db, kind, entity_id, payload):
     job_id = uid()
     db.execute('INSERT INTO jobs(id,kind,entity_id,payload,available_at,created_at) VALUES(?,?,?,?,?,?)',

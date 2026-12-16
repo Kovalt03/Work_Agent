@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from . import config, service, push, classification
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -124,7 +124,42 @@ def reanalyze(mid: str, idempotency_key: str = Header(default='')):
 @app.get('/api/tasks')
 def tasks():
     with connection() as db:
-        return {'items': [service.task_data(t) for t in db.execute('SELECT * FROM tasks ORDER BY priority,created_at').fetchall()]}
+        db.execute('BEGIN')
+        return {
+            'boards': [dict(b) for b in db.execute('SELECT * FROM boards ORDER BY id DESC')],
+            'items': [service.task_data(t) for t in db.execute('SELECT * FROM tasks ORDER BY priority,created_at')],
+        }
+
+
+@app.post('/api/boards', status_code=201)
+def create_board(body: BoardCreate):
+    name = body.name.strip()
+    if not name:
+        service.fail(422, 'BOARD_NAME_REQUIRED', '보드 이름을 입력해 주세요.')
+    dates = body.model_dump(mode='json')
+    with connection(True) as db:
+        current = db.execute('SELECT id FROM boards WHERE closed_at IS NULL').fetchone()[0]
+        if current != body.current_id:
+            service.fail(409, 'BOARD_CHANGED', '다른 보드가 생성되었습니다. 새로고침 후 다시 시도하세요.')
+        db.execute("""UPDATE tasks SET archived_board_id=?
+            WHERE status='done' AND archived_board_id IS NULL AND merged_into IS NULL""", (current,))
+        timestamp = now()
+        db.execute('UPDATE boards SET closed_at=? WHERE id=?', (timestamp, current))
+        board = db.execute('INSERT INTO boards(name,created_at,start_date,end_date) VALUES(?,?,?,?)',
+                           (name, timestamp, dates['start_date'], dates['end_date']))
+        return dict(db.execute('SELECT * FROM boards WHERE id=?', (board.lastrowid,)).fetchone())
+
+
+@app.patch('/api/boards/{board_id}/schedule')
+def update_schedule(board_id: int, body: BoardSchedule):
+    dates = body.model_dump(mode='json')
+    with connection(True) as db:
+        updated = db.execute('UPDATE boards SET start_date=?,end_date=? WHERE id=? AND closed_at IS NULL',
+                             (dates['start_date'], dates['end_date'], board_id))
+        if not updated.rowcount:
+            service.fail(409, 'BOARD_CLOSED', '종료된 보드의 일정은 수정할 수 없습니다.')
+        return dict(db.execute('SELECT * FROM boards WHERE id=?', (board_id,)).fetchone())
+
 
 
 @app.get('/api/classifications')

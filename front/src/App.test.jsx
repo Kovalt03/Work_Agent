@@ -5,6 +5,7 @@ import { cleanup, render, screen, within, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import App from './App';
 
+let boards, boardTasks, deliveries;
 let workflow;
 let requests;
 let notifications;
@@ -16,6 +17,9 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/');
   workflow = {id:'w1',mail_id:'m1',version:2,status:'draft_ready',subject:'일정 문의',items:[{task_id:'t1',reply_mode:'reply_only'}],questions:[],answers:{},
     current_draft:{id:'d1',version:1,to:['sender@example.com'],cc:[],subject:'Re: 일정 문의',body:'화요일 오후 2시 가능합니다.',covered_task_ids:['t1'],task_versions:{t1:1}}};
+  boards=[{id:1,name:'첫 보드',created_at:'2026-01-01'}];
+  boardTasks=[task];
+  deliveries=[];
   requests=[];
   notifications=[];
   vi.stubGlobal('EventSource',class {addEventListener(){} close(){}});
@@ -24,13 +28,17 @@ beforeEach(() => {
     const body=options.body?JSON.parse(options.body):null;
     requests.push({path,method:options.method||'GET',body});
     let data;
-    if(path==='/tasks')data={items:[task]};
+    if(path==='/tasks')data={items:boardTasks,boards};
+    else if(path==='/boards'){
+      boardTasks=boardTasks.map(t=>t.status==='done'?{...t,archived_board_id:1}:t);
+      data={id:2,name:body.name};boards=[data,...boards.map(b=>({...b,closed_at:'2026-01-31'}))];
+    }
     else if(path==='/classifications')data={labels:[],assignments:[],suggestions:[]};
     else if(path==='/mails')data={items:[mail]};
     else if(path==='/mails/m1')data={...mail,analyses:[]};
     else if(path==='/tasks/t1/history')data={items:[]};
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
-    else if(path==='/deliveries')data={items:[]};
+    else if(path==='/deliveries')data={items:deliveries};
     else if(path==='/notifications')data={items:notifications,unread_count:notifications.filter(n=>!n.read_at).length};
     else if(path==='/notifications/read-all'){notifications=notifications.map(n=>({...n,read_at:'2026-12-11T00:00:00Z'}));data={updated:notifications.length};}
     else if(path==='/notifications/read'){notifications=notifications.filter(n=>!n.read_at);data={deleted:1};}
@@ -124,4 +132,42 @@ test('old detail URLs fall back to the board without removed navigation or contr
   expect(screen.queryByRole('button',{name:/업무 상세/})).toBeNull();
   expect(screen.queryByRole('button',{name:'업무 연결'})).toBeNull();
   expect(window.location.hash).toBe('');
+});
+
+test('new board keeps open tasks and backlog searches completed tasks by previous board',async()=>{
+  boardTasks.push({...task,id:'closed',content:'지난달 결산',status:'done'});
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByText('새 보드 생성'));
+  await user.type(screen.getByLabelText('새 보드 이름'),'이번 달');
+  await user.type(screen.getByLabelText('시작일'),'2026-02-01');
+  expect(screen.getByText('생성').disabled).toBe(true);
+  await user.type(screen.getByLabelText('종료일'),'2026-02-28');
+  await user.click(screen.getByText('생성'));
+  await screen.findByText('이번 달');
+  expect(screen.queryByText('지난달 결산')).toBeNull();
+  expect(screen.getByText(task.content)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:/백로그/}));
+  await user.click(within(screen.getByLabelText('이전 보드')).getByRole('button',{name:/첫 보드/}));
+  const search=screen.getByLabelText('백로그 검색');
+  await user.type(search,'없는 업무');
+  expect(screen.queryByText('지난달 결산')).toBeNull();
+  await user.clear(search);
+  await user.type(search,'결산');
+  expect(screen.getByText('지난달 결산')).toBeTruthy();
+  expect(requests.find(r=>r.path==='/boards').body).toEqual({name:'이번 달',current_id:1,start_date:'2026-02-01',end_date:'2026-02-28'});
+});
+
+test('mailbox switches folders and opens the delivery snapshot',async()=>{
+  deliveries=[{id:'sent1',status:'sent',snapshot:{subject:'발송 제목',body:'발송 원문',to:['recipient@example.com']}}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await screen.findByText(task.content);
+  await user.click(screen.getByRole('button',{name:/메일함/}));
+  expect(screen.getByText(mail.subject)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:/보낸 메일/}));
+  expect(screen.queryByText(mail.subject)).toBeNull();
+  await user.type(screen.getByLabelText('메일 검색'),'recipient');
+  await user.click(screen.getByText('발송 제목'));
+  expect(within(screen.getByRole('dialog')).getByText('발송 원문')).toBeTruthy();
 });

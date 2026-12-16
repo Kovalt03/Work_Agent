@@ -291,5 +291,48 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==6
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==8
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
+
+
+def test_board_rollover_and_reopening(client, mail):
+    ingest(client, {**mail, 'body': '하나\n둘\n셋\n넷'})
+    drain()
+    def load():
+        return client.get('/api/tasks').json()
+    initial = load()
+    first = initial['boards'][0]['id']
+    done, progress, waiting, todo = initial['items']
+    for task, status in [(done,'done'), (progress,'in_progress'), (waiting,'waiting')]:
+        assert client.patch('/api/tasks/'+task['id'], json={
+            'expected_version':task['version'], 'status':status}).status_code == 200
+    payload = {'name':'두 번째', 'current_id':first}
+    second = client.post('/api/boards', json=payload).json()['id']
+    assert client.post('/api/boards', json=payload).status_code == 409
+    assert client.post('/api/boards', json={'name':'세 번째','current_id':second}).status_code == 201
+    result = load()
+    assert len(result['boards']) == 3
+    assert {t['status'] for t in result['items'] if not t['archived_board_id']} == {'todo','in_progress','waiting'}
+    archived, = [t for t in result['items'] if t['archived_board_id']]
+    assert archived['archived_board_id'] == first
+    reopened = client.patch('/api/tasks/'+archived['id'], json={
+        'expected_version':archived['version'], 'status':'todo'}).json()
+    assert reopened['archived_board_id'] is None
+
+
+def test_board_schedule_and_single_active_board(client):
+    first = client.get('/api/tasks').json()['boards'][0]['id']
+    path = f'/api/boards/{first}/schedule'
+    dates = {'start_date':'2027-01-01','end_date':'2027-01-07'}
+    assert client.patch(path, json=dates).json()['end_date'] == dates['end_date']
+    payload = {'current_id': first, 'name':'다음 주', **dates}
+    for end in [None, '2026-12-31']:
+        assert client.post('/api/boards', json={**payload,'end_date':end}).status_code == 422
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        codes = list(pool.map(lambda _: client.post('/api/boards', json=payload).status_code, range(3)))
+    assert sorted(codes) == [201,409,409]
+    initialize()
+    new, old = client.get('/api/tasks').json()['boards']
+    assert new['closed_at'] is None and old['closed_at'] == new['created_at']
+    assert new['start_date'] == dates['start_date']
+    assert client.patch(path, json=dates).status_code == 409
