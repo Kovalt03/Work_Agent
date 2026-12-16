@@ -65,3 +65,27 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
  endpoint TEXT PRIMARY KEY, subscription TEXT NOT NULL, cursor INTEGER NOT NULL,
  attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0, last_error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS task_links (
+ id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES tasks(id),
+ target_id TEXT NOT NULL REFERENCES tasks(id), kind TEXT NOT NULL CHECK(kind IN ('related','sequence','child')),
+ created_at TEXT NOT NULL, CHECK(source_id != target_id), UNIQUE(source_id,target_id,kind)
+);
+CREATE TABLE IF NOT EXISTS task_merges (
+ id TEXT PRIMARY KEY, primary_id TEXT NOT NULL REFERENCES tasks(id), snapshot TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS classification_labels (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('tag','project')), name TEXT NOT NULL,
+ normalized TEXT NOT NULL, UNIQUE(kind,normalized)
+);
+CREATE TABLE IF NOT EXISTS task_classifications (
+ task_id TEXT NOT NULL REFERENCES tasks(id), label_id TEXT NOT NULL REFERENCES classification_labels(id),
+ PRIMARY KEY(task_id,label_id)
+);
+CREATE TABLE IF NOT EXISTS classification_suggestions (
+ id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), kind TEXT NOT NULL CHECK(kind IN ('tag','project')),
+ name TEXT NOT NULL, normalized TEXT NOT NULL, reason TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','approved','rejected')),
+ created_at TEXT NOT NULL, UNIQUE(task_id,kind,normalized)
+);

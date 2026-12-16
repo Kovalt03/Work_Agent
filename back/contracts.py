@@ -10,7 +10,14 @@ class Evidence(BaseModel):
     source: Literal['body', 'subject']
 
 
+class ClassificationSuggestion(BaseModel):
+    kind: Literal['tag', 'project']
+    name: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=300)
+
+
 class Extraction(BaseModel):
+    classification_suggestions: list[ClassificationSuggestion] = Field(default_factory=list, max_length=6)
     content: str = Field(min_length=1)
     task_type: Literal['action', 'information', 'decision', 'unknown']
     work_category: str | None
@@ -80,6 +87,9 @@ def validate_analysis(data, payload):
             raise ValueError('Missing due timezone')
         if e.due_type == 'none' and e.due_at is not None:
             raise ValueError('Invalid due date')
+        for suggestion in e.classification_suggestions:
+            if suggestion.evidence not in payload['mail']['subject']+'\n'+payload['mail']['body']:
+                raise ValueError('Classification evidence not found in source')
         for evidence in e.evidence:
             if evidence.quote not in payload['mail'][evidence.source]:
                 raise ValueError('Evidence not found in source')

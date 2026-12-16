@@ -112,6 +112,8 @@ def update_task(task_id, patch):
     changes = patch.model_dump(mode='json', exclude_unset=True)
     with connection(True) as db:
         task = row(db, 'tasks', task_id)
+        if task['merged_into']:
+            fail(409, 'MERGED_TASK', '병합된 업무는 대표 업무에서 수정해 주세요.')
         check_version(task['version'], patch.expected_version)
         if task_locked(db, task_id):
             fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
@@ -132,7 +134,10 @@ def update_task(task_id, patch):
         after = task_data(row(db, 'tasks', task_id))
         db.execute('INSERT INTO task_changes VALUES(?,?,?,?,?,?)', (uid(), task_id, dump(before), dump(after), reason, now()))
         # Invalidate a pending generation/approval. Keep the old draft for history.
-        for wf in db.execute("SELECT * FROM workflows WHERE mail_id=? AND status NOT IN ('sent','cancelled','send_failed')", (task['mail_id'],)).fetchall():
+        mail_ids = {task['mail_id']} | {r['mail_id'] for r in db.execute('SELECT mail_id FROM tasks WHERE merged_into=?', (task_id,))}
+        for wf in db.execute("SELECT * FROM workflows WHERE status NOT IN ('sent','cancelled','send_failed','merge_review')").fetchall():
+            if wf['mail_id'] not in mail_ids:
+                continue
             version = wf['version'] + 1
             db.execute("UPDATE workflows SET version=?,status='planning',updated_at=? WHERE id=?", (version, now(), wf['id']))
             enqueue(db, 'plan', wf['id'], {'input_version': version})
@@ -215,6 +220,8 @@ def approve(did, request, key):
         modes = {i['task_id']: i['reply_mode'] for i in json.loads(wf['items'])}
         for tid in covered:
             task = row(db, 'tasks', tid)
+            if task['merged_into']:
+                fail(409, 'MERGED_TASK', '업무가 병합되어 초안을 다시 검토해야 합니다.')
             check_version(task['version'], request.task_versions[tid])
             check_version(task['version'], draft['task_versions'][tid])
             if modes[tid] == 'manual_action' and actions[tid] != 'unchanged':

@@ -67,7 +67,7 @@ function changeTitle(entry) {
   return Object.entries(fields).filter(([key]) => before[key] !== after[key]).map(([,title]) => title).join(' · ') + ' 수정';
 }
 
-export function TaskActivity({ task, act, busy }) {
+export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
   const [entries, setEntries] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -97,7 +97,7 @@ export function TaskActivity({ task, act, busy }) {
     {error && <div role="alert" className="error">{error}</div>}
     {loading ? <p className="subtle">진행 기록을 불러오는 중…</p> : <ol className="activity-timeline">{entries.map(entry => <li key={entry.id}>
       <span className={`activity-marker ${entry.kind === 'note' ? 'note' : ''}`}>{entry.kind === 'note' ? <MessageSquareText size={13}/> : <CheckCheck size={13}/>}</span>
-      <div><strong>{entry.kind === 'note' ? '진행 메모' : changeTitle(entry)}</strong><time>{dateLabel(entry.created_at)}</time>
+      <div>{entry.task_id&&entry.task_id!==task.id&&<small>원본 업무: {sourceTasks.find(t=>t.id===entry.task_id)?.content||entry.task_id}</small>}<strong>{entry.kind === 'note' ? '진행 메모' : changeTitle(entry)}</strong><time>{dateLabel(entry.created_at)}</time>
         {entry.kind === 'note' ? <p>{entry.content}</p> : <>{entry.reason && <p>{entry.reason}</p>}{entry.before?.content !== entry.after?.content && <p>{entry.after?.content}</p>}</>}
       </div>
     </li>)}<li><span className="activity-marker"><Play size={12}/></span><div><strong>업무 카드 생성</strong><time>{dateLabel(task.created_at)}</time></div></li></ol>}

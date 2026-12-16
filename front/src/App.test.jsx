@@ -13,6 +13,7 @@ const task = {id:'t1',mail_id:'m1',content:'일정 문의 답장',priority:'P2',
 const mail = {id:'m1',subject:'일정 문의',body:'일정을 알려주세요',sender:{name:'김담당',email:'sender@example.com'},analysis_status:'succeeded'};
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/');
   workflow = {id:'w1',mail_id:'m1',version:2,status:'draft_ready',subject:'일정 문의',items:[{task_id:'t1',reply_mode:'reply_only'}],questions:[],answers:{},
     current_draft:{id:'d1',version:1,to:['sender@example.com'],cc:[],subject:'Re: 일정 문의',body:'화요일 오후 2시 가능합니다.',covered_task_ids:['t1'],task_versions:{t1:1}}};
   requests=[];
@@ -24,7 +25,11 @@ beforeEach(() => {
     requests.push({path,method:options.method||'GET',body});
     let data;
     if(path==='/tasks')data={items:[task]};
+    else if(path==='/classifications')data={labels:[],assignments:[],suggestions:[]};
+    else if(path==='/task-links')data={items:[]};
     else if(path==='/mails')data={items:[mail]};
+    else if(path==='/mails/m1')data={...mail,analyses:[]};
+    else if(path==='/tasks/t1/history')data={items:[]};
     else if(path==='/reply-workflows')data={items:[structuredClone(workflow)]};
     else if(path==='/deliveries')data={items:[]};
     else if(path==='/notifications')data={items:notifications,unread_count:notifications.filter(n=>!n.read_at).length};
@@ -97,4 +102,23 @@ test('bulk actions read and delete notifications without opening individual item
   await screen.findByText('새로운 알림이 없어요');
   expect(requests.some(r=>r.path==='/notifications/read-all'&&r.method==='POST')).toBe(true);
   expect(requests.some(r=>r.path==='/notifications/read'&&r.method==='DELETE')).toBe(true);
+});
+
+
+test('board opens inline task management without a modal',async()=>{
+  const user=userEvent.setup();render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/P2 일정 문의 답장 할 일/}));
+  const panel=screen.getByRole('complementary',{name:'업무 상세 패널'});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(await within(panel).findByText('일정을 알려주세요')).toBeTruthy();
+  expect(within(panel).getByLabelText('답장 내용').value).toBe('화요일 오후 2시 가능합니다.');
+  expect(within(panel).getByRole('button',{name:'승인하고 목업 발송'}).disabled).toBe(true);
+});
+
+test('direct task links restore the page and unknown tasks show a useful empty state',async()=>{
+  window.history.replaceState({}, '', '/#/tasks/missing');
+  render(<App/>);
+  expect(await screen.findByText('업무를 찾을 수 없습니다')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button',{name:/P2 할 일 일정 문의 답장/}));
+  expect(await screen.findByLabelText('업무 내용')).toBeTruthy();
 });

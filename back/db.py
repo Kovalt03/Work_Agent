@@ -71,6 +71,13 @@ def initialize():
         if 'deleted_at' not in columns:
             db.execute('ALTER TABLE notifications ADD COLUMN deleted_at TEXT')
         db.execute('INSERT OR IGNORE INTO schema_version VALUES(3)')
+        if 'merged_into' not in {r['name'] for r in db.execute('PRAGMA table_info(tasks)')}:
+            db.execute('ALTER TABLE tasks ADD COLUMN merged_into TEXT REFERENCES tasks(id)')
+        db.execute('INSERT OR IGNORE INTO schema_version VALUES(4)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=5').fetchone():
+            from .classification import migrate_suggestions
+            migrate_suggestions(db)
+            db.execute('INSERT INTO schema_version VALUES(5)')
 
 
 def enqueue(db, kind, entity_id, payload):

@@ -148,3 +148,30 @@ class TaskNote(Strict):
         if not value:
             raise ValueError('진행 메모를 입력해 주세요.')
         return value
+
+
+class TaskLinkRequest(Strict):
+    source_id: str
+    target_id: str
+    kind: Literal['related', 'sequence', 'child']
+    versions: dict[str, int]
+
+
+class TaskMergeRequest(Strict):
+    primary_id: str
+    versions: dict[str, int] = Field(min_length=2, max_length=50)
+    content: str = Field(min_length=1, max_length=10000)
+    priority: Literal['P0', 'P1', 'P2', 'P3']
+    status: Literal['todo', 'in_progress', 'waiting', 'done', 'cancelled']
+    due_at: datetime | None
+    _aware = field_validator('due_at')(TaskPatch.aware.__func__)
+
+
+class ClassificationAssignment(Strict):
+    kind: Literal['tag','project']
+    name: str = Field(min_length=1,max_length=80)
+
+
+class ClassificationReview(Strict):
+    action: Literal['approve','reject']
+    name: str | None = Field(default=None,min_length=1,max_length=80)

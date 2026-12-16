@@ -71,7 +71,7 @@ def prepare(db, job):
         if wf['version'] != data['input_version'] or wf['status'] not in ('planning', 'generating'):
             return None, None
         mail = row(db, 'mails', wf['mail_id'])
-        tasks = [task_data(t) for t in db.execute("SELECT * FROM tasks WHERE mail_id=? AND status NOT IN ('done','cancelled')", (wf['mail_id'],)).fetchall()]
+        tasks = [task_data(t) for t in db.execute("SELECT * FROM tasks WHERE merged_into IS NULL AND (mail_id=? OR id IN (SELECT merged_into FROM tasks WHERE mail_id=?)) AND status NOT IN ('done','cancelled')", (wf['mail_id'],wf['mail_id'])).fetchall()]
         payload = {'operation_id': job['run_id'], 'workflow_id': wf['id'], 'input_version': wf['version'],
                    'mail': {'id': mail['id'], **json.loads(mail['payload'])}, 'tasks': tasks,
                    'questions': json.loads(wf['questions']), 'answers': list(json.loads(wf['answers']).values())}
@@ -132,6 +132,8 @@ def apply(db, job, payload, result):
                 tid = uid()
                 db.execute('INSERT INTO tasks(id,mail_id,run_id,item_index,content,priority,due_at,needs_review,extraction,priority_result,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                            (tid, mail['id'], job['run_id'], item['item_index'], e['content'], p['priority'], e['due_at'], int(p['needs_review']), dump(e), dump(p), now(), now()))
+                from .classification import propose
+                propose(db, tid, e, json.loads(mail['payload']))
             db.execute('UPDATE mails SET applied_run_id=? WHERE id=?', (job['run_id'], mail['id']))
             if result['requests']:
                 create_workflow(db, mail['id'])

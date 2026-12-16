@@ -7,9 +7,9 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from . import config, service, push
+from . import config, service, push, task_relations, classification
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import ClassificationAssignment, ClassificationReview, TaskLinkRequest, TaskMergeRequest, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -127,6 +127,58 @@ def tasks():
         return {'items': [service.task_data(t) for t in db.execute('SELECT * FROM tasks ORDER BY priority,created_at').fetchall()]}
 
 
+@app.get('/api/classifications')
+def classifications():
+    return classification.catalog()
+
+
+@app.post('/api/tasks/{tid}/classifications')
+def assign_classification(tid: str, request: ClassificationAssignment):
+    with connection(True) as db:
+        return classification.assign(db,tid,request.kind,request.name)
+
+
+@app.delete('/api/tasks/{tid}/classifications/{label_id}')
+def remove_classification(tid: str, label_id: str):
+    with connection(True) as db:
+        task_relations.active(db,tid)
+        db.execute('DELETE FROM task_classifications WHERE task_id=? AND label_id=?',(tid,label_id))
+    return {'removed':True}
+
+
+@app.post('/api/classification-suggestions/{sid}/review')
+def review_classification(sid: str, request: ClassificationReview):
+    return classification.review(sid,request)
+
+
+@app.get('/api/task-links')
+def task_links():
+    with connection() as db:
+        return {'items': [dict(r) for r in db.execute('SELECT * FROM task_links ORDER BY created_at,id')]}
+
+
+@app.post('/api/task-links')
+def task_link_create(request: TaskLinkRequest):
+    return task_relations.link(request)
+
+
+@app.delete('/api/task-links/{lid}')
+def task_link_delete(lid: str):
+    with connection(True) as db:
+        db.execute('DELETE FROM task_links WHERE id=?', (lid,))
+    return {'deleted': True}
+
+
+@app.post('/api/task-merges/preview')
+def merge_preview(request: TaskMergeRequest):
+    return task_relations.merge(request, preview=True)
+
+
+@app.post('/api/task-merges')
+def merge_tasks(request: TaskMergeRequest):
+    return task_relations.merge(request)
+
+
 @app.patch('/api/tasks/{tid}')
 def task_update(tid: str, patch: TaskPatch):
     return service.update_task(tid, patch)
@@ -135,20 +187,23 @@ def task_update(tid: str, patch: TaskPatch):
 @app.get('/api/tasks/{tid}/history')
 def task_history(tid: str):
     with connection() as db:
-        service.row(db, 'tasks', tid)
+        task = service.row(db, 'tasks', tid)
+        primary = task['merged_into'] or tid
+        members = [r['id'] for r in db.execute('SELECT id FROM tasks WHERE id=? OR merged_into=?', (primary,primary))]
+        placeholders = ','.join('?' for _ in members)
 
         changes = [{**dict(r), 'kind': 'change', 'before': json.loads(r['before_json']),
                     'after': json.loads(r['after_json'])}
-                   for r in db.execute('SELECT * FROM task_changes WHERE task_id=?', (tid,))]
+                   for r in db.execute(f'SELECT * FROM task_changes WHERE task_id IN ({placeholders})', members)]
         notes = [{**dict(r), 'kind': 'note'} for r in
-                 db.execute('SELECT * FROM task_notes WHERE task_id=?', (tid,))]
+                 db.execute(f'SELECT * FROM task_notes WHERE task_id IN ({placeholders})', members)]
         return {'items': sorted(changes + notes, key=lambda r: (r['created_at'], r['id']), reverse=True)}
 
 
 @app.post('/api/tasks/{tid}/notes', status_code=201)
 def task_note(tid: str, request: TaskNote):
     with connection(True) as db:
-        service.row(db, 'tasks', tid)
+        task_relations.active(db, tid)
         note = {'id': uid(), 'task_id': tid, 'content': request.content, 'created_at': now()}
         db.execute('INSERT INTO task_notes VALUES(?,?,?,?)', tuple(note.values()))
         return {**note, 'kind': 'note'}
@@ -176,6 +231,11 @@ def generate(wid: str, request: Version):
     with connection(True) as db:
         wf = service.row(db, 'workflows', wid)
         service.check_version(wf['version'], request.expected_version)
+        if wf['status'] == 'merge_review':
+            version = wf['version'] + 1
+            db.execute("UPDATE workflows SET status='planning',version=?,updated_at=? WHERE id=?", (version,now(),wid))
+            enqueue(db, 'plan', wid, {'input_version': version})
+            return service.workflow_data(db, service.row(db, 'workflows', wid))
         if wf['status'] not in ('draft_ready', 'generation_failed'):
             service.fail(409, 'NOT_READY', '현재 상태에서는 재생성할 수 없습니다.')
         version = wf['version'] + 1
