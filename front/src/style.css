@@ -30,3 +30,17 @@ article.task-card{padding:0;cursor:default;min-height:270px}article.task-card:ho
 @media(max-width:1000px){.compact-board.has-detail{grid-template-columns:minmax(0,1fr)}.compact-board .board-detail{position:fixed;inset:72px 12px 12px;max-height:none;z-index:20;background:white;box-shadow:0 12px 40px #18254333;border-radius:12px}.tag-library form{flex-wrap:wrap}.classification-filters{flex-wrap:wrap}}
 .board-progress{margin:10px 0;font-size:13px}.board-progress>summary{cursor:pointer;color:#64766e}.board-progress .progress-overview{margin-top:10px}.board-content .page-heading{margin-bottom:12px}.board-content .page-heading h1{font-size:27px}.board-content .page-heading .eyebrow{display:none}.board-content .section-heading{margin-top:16px}.compact-board .board-detail{max-height:min(720px,calc(100vh - 32px))}.tag-picker input:not([type=checkbox]),.tag-library input{border:1px solid #dfe5ec;padding:8px;border-radius:6px;min-width:0}
 @media(max-width:1000px){.compact-board .board-detail{max-height:none}}
+
+.board-tags {flex:1 0 100%;min-width:0;font-size:12px;color:#50624d}
+.board-tag-tools,.board-tag-list,.tag-mode {display:flex;align-items:center;gap:8px}
+.board-tag-tools,.board-tag-list {flex-wrap:wrap}
+.board-tag-tools input {width:140px;max-width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.tag-mode {background:transparent;border:0;padding:6px;color:#687568;font-weight:600;font-size:12px}
+.tag-mode i {display:block;width:36px;height:20px;border-radius:12px;background:#587657;padding:3px;box-sizing:border-box}
+.tag-mode i::before {content:"";display:block;width:14px;height:14px;border-radius:50%;background:white;transition:transform .16s}
+.tag-mode[aria-checked=true] i::before {transform:translateX(16px)}
+.tag-mode[aria-checked=true] span:last-child,.tag-mode[aria-checked=false] span:first-child {color:#214f2d;font-weight:800}
+.board-tag-list {margin-top:8px;max-height:152px;overflow:auto;padding:3px}
+.board-tag-list button {background:white;color:#41583e;border:1px solid var(--line);border-radius:20px;padding:7px 13px;font-size:13px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.board-tag-list button:hover {border-color:#436c42}
+.board-tag-list button[aria-pressed=true] {background:#325835;color:white;border-color:#325835}

@@ -4,7 +4,7 @@ import { api, key } from './api';
 import './style.css';
 import Classifications from './Classifications';
 import TaskBoard from './TaskBoard';
-import TagPicker, {matchesTags, TagLibrary} from './TagPicker';
+import {TagFilter, matchesTags, TagLibrary} from './TagPicker';
 import PushSettings from './PushSettings';
 import { sortTasks } from './TaskSort';
 import { TaskCard, TaskStatusSummary, TaskActivity, matchesTask } from './TaskProgress';
@@ -112,7 +112,10 @@ export default function App() {
           <div className="section-heading"><div><h2>나의 업무 <span>{openTasks.length}</span></h2><p>원하는 기준으로 정렬하고 업무를 확인하세요.</p></div><button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button></div>
           <div className="toolbar"><div className="tabs">{[['open','미완료'],['todo','할 일'],['in_progress','진행 중'],['waiting','회신 대기'],['done','완료됨'],['quick','빠른 처리'],['cancelled','제외'],['all','전체']].map(([id,label]) => <button key={id} className={filter === id ? 'selected' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><div className="task-toolbar-controls"><SearchBox query={query} setQuery={setQuery}/></div></div>
           <TagLibrary catalog={data.classification} act={act} busy={busy}/>
-          <div className="classification-filters"><label>프로젝트<select aria-label="프로젝트 필터" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}><option value="">전체 프로젝트</option>{data.classification.labels.filter(l=>l.kind==='project').map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><TagPicker labels={data.classification.labels.filter(l=>l.kind==='tag')} selected={tagFilters} onChange={setTagFilters} title="태그 필터"/><select aria-label="태그 일치 조건" value={tagMatch} onChange={e=>setTagMatch(e.target.value)}><option value="all">선택 태그 모두 포함</option><option value="any">선택 태그 중 하나 포함</option></select><label className="pending-filter"><input type="checkbox" checked={pendingOnly} onChange={e=>setPendingOnly(e.target.checked)}/>분류 확인 필요</label>{(projectFilter||tagFilters.length>0||pendingOnly)&&<button className="quiet" onClick={()=>{setProjectFilter('');setTagFilters([]);setPendingOnly(false);}}>분류 필터 초기화</button>}</div>
+          <div className="classification-filters"><label>프로젝트<select aria-label="프로젝트 필터" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}><option value="">전체 프로젝트</option>{data.classification.labels.filter(l=>l.kind==='project').map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><label className="pending-filter"><input type="checkbox" checked={pendingOnly} onChange={e=>setPendingOnly(e.target.checked)}/>분류 확인 필요</label>{(projectFilter||tagFilters.length>0||pendingOnly)&&<button className="quiet" onClick={()=>{setProjectFilter('');setTagFilters([]);setPendingOnly(false);}}>분류 필터 초기화</button>}
+            <TagFilter labels={data.classification.labels.filter(l=>l.kind==='tag')}
+              selected={tagFilters} onChange={setTagFilters} mode={tagMatch} onModeChange={setTagMatch}/>
+          </div>
           {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard tasks={visibleTasks} sortOrder={sortOrder} setSortOrder={setSortOrder} activeId={data.tasks.find(t=>t.id===boardTaskId)?.merged_into||boardTaskId} onOpen={setBoardTaskId} renderDetail={renderTaskPanel}/>}
 
         </>}
