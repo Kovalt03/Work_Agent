@@ -40,6 +40,9 @@ export function classificationIndex(catalog){
     if(!assigned.has(task_id))assigned.set(task_id,[]);
     if(byId.has(label_id))assigned.get(task_id).push(byId.get(label_id));
   }
+  for(const labels of assigned.values()){
+    labels.sort((a,b)=>Number(b.kind==='project')-Number(a.kind==='project'));
+  }
   for(const {task_id} of catalog.suggestions)suggestions.set(task_id,(suggestions.get(task_id)||0)+1);
   return task=>({...task,labels:assigned.get(task.id)||[],suggestionCount:suggestions.get(task.id)||0});
 }

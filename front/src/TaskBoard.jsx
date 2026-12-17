@@ -1,6 +1,6 @@
 import LaneList from './LaneList';
 import React,{useEffect,useState} from 'react';
-import {CalendarDays,CalendarClock,Folder,Hash,Plus,MessageCircle,Mail,GripVertical,ChevronUp,ChevronDown} from 'lucide-react';
+import {CalendarDays,CalendarClock,Folder,Hash,Plus,MessageCircle,Mail,GripVertical} from 'lucide-react';
 import {taskStatuses} from './TaskProgress';
 export default function TaskBoard({active,...props}) {
   return <Kanban {...props} activeId={active?.id}/>;
@@ -98,13 +98,8 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
     };
   }
 
-  function card(task,index,items) {
-    const previous=items[index-1], next=items[index+1];
+  function card(task) {
     const controls=onArrange && task.status!=='cancelled';
-    const canStep=ordered && canMove(task);
-    function step(neighbor,side) {
-      if(canStep && neighbor?.priority===task.priority)onPriority(task,task.priority,neighbor.id,side);
-    }
     const movable = canMove(task);
     const comments=task.comment_count??task.comments?.length;
     return <article {...priorityTarget(laneFor(task),task.priority,task)} key={task.id} className="orbit-card" draggable={movable}
@@ -121,18 +116,10 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
           {['P0','P1','P2','P3'].map(p=><option key={p} value={p}>{p}</option>)}
         </select>
         <Created value={task.created_at}/>
-        <div className="order-steps">
-          {ordered && <button disabled={!canStep || previous?.priority!==task.priority}
-            aria-label={task.content+' 한 칸 위로'} title="같은 구간에서 한 칸 위로"
-            onClick={()=>step(previous,'before')}><ChevronUp size={16}/></button>}
-          <button className="order-handle" disabled={!movable} aria-label={task.content+' 우선순위와 순서 조정'}
-            title="휠이나 슬라이더로 순서 조정" onClick={()=>onArrange(task)}>
-            <GripVertical size={14}/>{task.place}
-          </button>
-          {ordered && <button disabled={!canStep || next?.priority!==task.priority}
-            aria-label={task.content+' 한 칸 아래로'} title="같은 구간에서 한 칸 아래로"
-            onClick={()=>step(next,'after')}><ChevronDown size={16}/></button>}
-        </div>
+        <button className="order-handle" disabled={!movable} aria-label={task.content+' 우선순위와 순서 조정'}
+          title="휠이나 슬라이더로 순서 조정" onClick={()=>onArrange(task)}>
+          <GripVertical size={14}/>{task.place}
+        </button>
       </div>}
       <button className="orbit-open" aria-label={`${task.priority} ${task.content} ${taskStatuses[task.status]}${task.viewed_at===null?" 미확인":""}`} onClick={() => onOpen(task.id)}>
         <span className="orbit-meta">
@@ -165,7 +152,7 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
 
   return <div className="orbit-board" aria-label="업무 목록">
     {onArrange && <small className="order-guide"><GripVertical size={14}/>
-      {ordered?'구간은 P0~P3에서 선택하고, 순서는 화살표나 드래그로 바꾸세요.':'구간이나 순번을 바꾸면 우선순위 순으로 표시됩니다.'}
+      {ordered?'P0~P3에서 구간을 선택하고 카드를 드래그해 순서를 바꾸세요.':'구간이나 순번을 바꾸면 우선순위 순으로 표시됩니다.'}
     </small>}
     {lanes.map(([status,title]) => {
       const items = tasks.filter(task => laneFor(task) === status);

@@ -1,5 +1,4 @@
 import React,{useRef,useState} from 'react';
-import {ChevronDown,ChevronUp} from 'lucide-react';
 import {laneFor} from './TaskBoard';
 import {sortTasks} from './TaskSort';
 
@@ -50,11 +49,9 @@ export default function TaskOrder({task,tasks,busy,save,cancel}) {
         onClick={()=>choose(p)}>{p}</button>)}
     </div>
     <div className="order-wheel" onWheel={scroll}>
-      <button aria-label="한 칸 위로" disabled={!index} onClick={()=>step(-1)}><ChevronUp size={17}/>
-        <span>{peers[index-1]?.content||'구간 맨 위'}</span></button>
+      <span>{peers[index-1]?.content||'구간 맨 위'}</span>
       <div><b>{priority} · {index+1} / {peers.length+1}</b><strong>{task.content}</strong></div>
-      <button aria-label="한 칸 아래로" disabled={index===peers.length} onClick={()=>step(1)}><ChevronDown size={17}/>
-        <span>{peers[index]?.content||'구간 맨 아래'}</span></button>
+      <span>{peers[index]?.content||'구간 맨 아래'}</span>
     </div>
     <input type="range" aria-label="구간 내 순서" min={1} max={peers.length+1} value={index+1}
       disabled={!peers.length} onChange={e=>setPosition(Number(e.target.value)-1)}/>

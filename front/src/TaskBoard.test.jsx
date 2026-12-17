@@ -70,6 +70,7 @@ test('wheel chooses priority and position and only applies on save',async()=>{
   const save=vi.fn();
   const rows=orderedTasks([tasks[0],{...tasks[0],id:'other',priority:'P2'}]);
   render(<TaskOrder task={rows[0]} tasks={rows} save={save}/>);
+  expect(screen.queryByRole('button',{name:/한 칸/})).toBeNull();
   fireEvent.wheel(screen.getByLabelText('우선순위 구간'),{deltaY:100});
   fireEvent.wheel(screen.getByText('P2 · 1 / 2'),{deltaY:100});
   expect(screen.getByText('P2 · 2 / 2')).toBeTruthy();
@@ -78,15 +79,12 @@ test('wheel chooses priority and position and only applies on save',async()=>{
   expect(save).toHaveBeenCalledWith(rows[0],'P2','other','after');
 });
 
-test('inline arrows use peers in the same group and priority changes target the top',()=>{
+test('cards omit step buttons and priority changes target the top',()=>{
   const priority=vi.fn(), arrange=vi.fn();
   const other={...tasks[0],id:'other',content:'다음 업무',place:2};
   const lower={...other,id:'third',content:'다른 구간',priority:'P2',place:1};
   render(<Kanban tasks={[{...tasks[0],place:1},other,lower]} onArrange={arrange} onPriority={priority} canMove={()=>true}/>);
-  fireEvent.click(screen.getByLabelText('다음 업무 한 칸 위로'));
-  expect(priority).toHaveBeenCalledWith(other,'P1','todo','before');
-  expect(screen.getByLabelText('다음 업무 한 칸 아래로').disabled).toBe(true);
-  expect(screen.getByLabelText('다른 구간 한 칸 위로').disabled).toBe(true);
+  expect(screen.queryByRole('button',{name:/한 칸/})).toBeNull();
   fireEvent.change(screen.getByLabelText('다음 업무 우선순위 변경'),{target:{value:'P3'}});
   expect(priority).toHaveBeenCalledWith(other,'P3',undefined,'before');
   expect(arrange).not.toHaveBeenCalled();

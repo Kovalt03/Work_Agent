@@ -430,15 +430,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 .order-guide{display:flex;align-items:center;gap:5px;grid-column:1/-1;font-size:12px;color:#546981}
 .orbit-card{position:relative}
-.card-order,.order-steps,.order-steps button{display:flex;align-items:center}
+.card-order,.order-handle{display:flex;align-items:center}
 .card-order{justify-content:space-between;gap:4px;padding:10px 12px 0;flex-wrap:wrap}
 .card-order select.priority{font-size:12px;font-weight:700;border:0;padding:5px 6px;border-radius:7px;cursor:pointer}
-.order-steps{border:1px solid #dae4ef;border-radius:8px;background:#f8fafd;overflow:hidden}
-.order-steps button{justify-content:center;background:none;color:#385779;border:0;min-width:29px;height:28px;padding:0 5px}
-.order-steps button:disabled{opacity:.32}
-.order-steps button:hover:not(:disabled){background:#e3f2ff;color:#0064a8}
-.order-steps button:focus-visible{outline-offset:-2px}
-.order-steps .order-handle{color:#075d97;gap:3px;min-width:36px;font-size:12px;font-weight:600;border-inline:1px solid #dae4ef}
+.order-handle{justify-content:center;gap:3px;min-width:36px;height:28px;padding:0 6px;color:#075d97;background:#f8fafd;border:1px solid #dae4ef;border-radius:8px;font-size:12px;font-weight:600}
+.order-handle:disabled{opacity:.32}
+.order-handle:hover:not(:disabled){background:#e3f2ff;color:#0064a8}
+.order-handle:focus-visible{outline-offset:-2px}
 .card-order+.orbit-open{padding-top:9px}
 .card-order+.orbit-open .orbit-meta:empty{display:none}
 .toast:has(button){pointer-events:auto;width:max-content;max-width:94vw;padding:10px 14px}
@@ -448,7 +446,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .orbit-card[draggable]::before{content:'';position:absolute;inset:-6px 0 auto;height:6px}
 .orbit-card[draggable]:not([data-insert])::after{content:'';position:absolute;inset:auto 0 -6px;height:6px}
 @media(pointer:coarse),(max-width:780px){
-  .order-steps button{min-width:38px;height:35px}
+  .order-handle{min-width:38px;height:35px}
   .card-order select.priority{min-height:35px}
 }
 .orbit-card[data-insert]::after{content:'';position:absolute;pointer-events:none;left:0;right:0;height:4px;background:var(--cj);border-radius:4px}
@@ -462,12 +460,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .order-levels button{font-size:14px;padding:8px;border-radius:8px}
 .order-levels button[aria-pressed=true]{outline:2px solid var(--cj);outline-offset:2px}
 .order-wheel{display:grid;gap:5px;background:#f4f7fb;border-radius:12px;padding:8px;overscroll-behavior:contain}
-.order-wheel button,.order-wheel div{display:flex;gap:12px;align-items:center;padding:14px 12px;min-width:0;text-align:left;background:none;border:none;color:#526581;border-radius:9px;font-size:13px}
-.order-wheel button:hover:not(:disabled){background:#e8eff9}
+.order-wheel>span,.order-wheel>div{padding:14px 12px;min-width:0;color:#526581;border-radius:9px;font-size:13px}
 .order-wheel span,.order-wheel strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.order-wheel svg,.order-wheel b{flex:none}
-.order-wheel div{background:white;color:#123656;border:1px solid #80bced}
-.order-wheel b{color:#0067ae}
+.order-wheel div{display:flex;gap:12px;align-items:center;background:white;color:#123656;border:1px solid #80bced}
+.order-wheel b{flex:none;color:#0067ae}
 .order-editor input{width:100%;accent-color:var(--cj)}
 .order-editor p{font-size:13px;line-height:1.6;color:#536981}
 .order-editor .cycle-actions{justify-content:flex-end}
@@ -589,7 +585,7 @@ nav .count-badge{margin-left:auto}
 .filter-drawer .deadline-hint{flex-basis:100%;padding-left:73px;font-size:12px}
 .card-created{color:#60738a;font-weight:400;font-size:11px;white-space:nowrap;margin-right:auto}
 .card-order .card-created{margin-left:4px}
-.card-order .order-steps{margin-left:auto}
+.card-order .order-handle{margin-left:auto}
 @media(max-width:600px){.filter-drawer .deadline-hint{padding-left:0}}
 
 .kanban-tools .reset-filters {

@@ -61,8 +61,11 @@ test('progress note is appended and preserves displayed status history',async()=
 
 test('backlog with no eligible work does not report zero durations or deadline rates',async()=>{
   const {ArchiveStats}=await import('./WorkTime');
-  render(<ArchiveStats count={2} stats={{tracked:0,deadlines:0,on_time:0}}/>);
-  expect(screen.getByText('집계할 수 있는 업무가 없습니다.')).toBeTruthy();
+  render(<ArchiveStats count={2} stats={{tracked:0,deadlines:0,on_time:0,priorities:{P2:2},missing:{started_at:2,due_at:1}}}/>);
+  expect(screen.getByText('전체 완료 2건')).toBeTruthy();
+  expect(screen.getByText('P2 2건')).toBeTruthy();
+  expect(screen.getByText(/통계 대상 0건 · 제외 2건/)).toBeTruthy();
+  expect(screen.getByText(/시작 기록 없음 2건 · 마감 없음 1건/)).toBeTruthy();
   expect(screen.queryByText('기한 준수율')).toBeNull();
   expect(screen.queryByText('평균 작업 시간')).toBeNull();
 });

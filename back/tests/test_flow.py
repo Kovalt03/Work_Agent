@@ -566,12 +566,17 @@ def test_progress_time_and_filtered_archive_stats(client, monkeypatch):
         assert other['status'] == 'done'
     client.post('/api/boards', json={'name': '다음', 'current_id': 1})
     stats = client.get('/api/backlog?stats=true&limit=1&board_id=1').json()['stats']
+    assert stats.pop('priorities') == {'P0': 0, 'P1': 0, 'P2': 4, 'P3': 0}
+    assert stats.pop('missing') == {'started_at': 2, 'completed_at': 0, 'due_at': 1, 'history': 0}
     assert stats == {'tracked': 1, 'total_seconds': 18000, 'avg_work': 18000,
                      'avg_elapsed': 32400, 'deadlines': 1, 'on_time': 0}
     assert client.get('/api/backlog?stats=true&q=시간').json()['stats']['avg_elapsed'] == 32400
     for query in ['즉시', '기한 미정', '시작 초기화']:
         result = client.get('/api/backlog', params={'stats': True, 'q': query}).json()
         assert len(result['items']) == 1
+        assert result['stats'].pop('priorities')['P2'] == 1
+        missing = result['stats'].pop('missing')
+        assert missing['due_at' if query == '기한 미정' else 'started_at'] == 1
         assert result['stats'] == {'tracked': 0, 'total_seconds': None, 'avg_work': None,
                                    'avg_elapsed': None, 'deadlines': 0, 'on_time': 0}
 

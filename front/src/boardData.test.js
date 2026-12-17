@@ -1,5 +1,5 @@
 import {afterEach,expect,test,vi} from 'vitest';
-import {fetchChanges} from './boardData';
+import {fetchChanges,classificationIndex} from './boardData';
 
 afterEach(()=>vi.unstubAllGlobals());
 
@@ -18,4 +18,11 @@ test('idle polls check versions only, then apply task deltas without fetching un
   expect(result.tasks).toEqual([{id:'keep'},{id:'edit',comment_count:1}]);
   expect(result.cursor).toBe(7);
   expect(fetch.mock.calls.map(([url])=>url)).toEqual(['/api/versions','/api/versions','/api/board-feed?since=5']);
+});
+
+test('cards show projects before types and keep the order within each kind',()=>{
+  const labels=['tag','project','tag','project'].map((kind,id)=>({id,kind}));
+  const assignments=labels.map(({id})=>({task_id:'task',label_id:id}));
+  const enrich=classificationIndex({labels,assignments,suggestions:[]});
+  expect(enrich({id:'task'}).labels.map(l=>l.id)).toEqual([1,3,0,2]);
 });

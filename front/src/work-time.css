@@ -11,3 +11,5 @@
 .task-activity .task-dates strong{font-size:13px;color:#145888;font-weight:600}
 .archive-tools{flex-wrap:wrap}
 .archive-tools .search{min-width:min(100%,165px)}
+.stats-counts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;font-size:14px}
+.stats-counts .priority{padding:4px 8px;border-radius:7px;font-size:12px;font-weight:600}

@@ -51,7 +51,7 @@ export default function LaneList({items,status,card,ordered,searching,dragId,fil
   useLayoutEffect(()=>setFiltered({}),[filterKey,searching]);
   const done=status==='done';
   const rows=[];
-  const append=peers=>peers.forEach((task,index)=>rows.push({key:'card-'+task.id,task,index,peers}));
+  const append=items=>items.forEach(task=>rows.push({key:'card-'+task.id,task}));
   if(!ordered || status==='cancelled')append(items);
   else for(const [name,group] of groupsFor(items,done)){
     if(!group.length)continue;
@@ -60,7 +60,7 @@ export default function LaneList({items,status,card,ordered,searching,dragId,fil
     if(!folded)append(group);
   }
   function render(row){
-    if(row.task)return card(row.task,row.index,row.peers);
+    if(row.task)return card(row.task);
     const {key,name,count,folded}=row;
     const Arrow=folded?ChevronRight:ChevronDown;
     return <button key={key} className="lane-group" aria-expanded={!folded}
