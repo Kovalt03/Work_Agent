@@ -1,6 +1,6 @@
 {
   "expected_version": 1,
   "status": "in_progress",
-  "priority_override": "P1",
+  "priority": "P0",
   "override_reason": "회의 일정이 앞당겨져 먼저 처리합니다"
 }

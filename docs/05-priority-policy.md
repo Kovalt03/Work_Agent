@@ -1,10 +1,30 @@
-# Orbit 우선순위 정책 계약과 초안
+# O'Navi 우선순위와 정렬
 
-## 적용 범위
+## 현재 적용하는 규칙
 
-요청 추출 → 업무 분류 → 영향도 평가 → 시급성 평가 → 처리특성 분석 → P0~P3 결정 → 처리 순서의 흐름을 따른다. ITIL의 영향도·긴급도, Kanban 서비스 클래스, GTD의 빠른 처리 원칙을 참고하되 아래 결정표와 수치는 **이 프로젝트를 위한 제안**이다. 해당 방법론의 공식 규칙이나 기존 Agent의 구현을 재현한다고 주장하지 않는다.
+[목업](../server/main.py)의 정책 버전은 `mock-not-production-v1`입니다. 제목이나 본문에 [공지]가 들어가면 업무를 만들지 않습니다. 그 외에는 본문의 빈 줄을 제외하고 앞에서 최대 10줄을 처리합니다. 다음 조건을 위에서부터 적용합니다.
 
-기존 Agent의 실제 정책이 우선이다. 연동 시 이 문서와 차이가 있으면 policy_version을 기준으로 계약을 확정한다. Backend는 Agent의 priority_result를 보존하고 사용자 override만 별도로 적용한다.
+| 조건 | 우선순위 |
+| --- | --- |
+| 제목 또는 본문에 ‘장애’가 있음 | 메일 전체 P0 |
+| 해당 줄에 ‘오늘’이 있음 | P1, 마감은 분석 기준 시각에서 3시간 뒤 |
+| 해당 줄에 ‘알려’, ‘답장’, ‘확인’, ‘정보’, ‘회신’ 중 하나가 있음 | P3 |
+| 그 밖의 요청 | P2 |
+
+장애 메일이라도 ‘오늘’이 있는 줄에는 마감을 기록합니다. 장애가 없고 빠른 회신 키워드가 있으면 P1도 quick_win이 될 수 있습니다. 이 값은 답장 가능 여부와 별개입니다. 직접 등록하는 업무의 API 기본값은 P2입니다.
+
+## 화면 처리 순서
+
+[칸반 정렬](../front/src/TaskSort.jsx)에서 **우선순위 높은 순**은 P0부터 P3까지, 저장한 board_position, 이른 마감, 카드 ID 순으로 비교합니다. 순번과 마감이 비어 있으면 각 비교에서 뒤로 갑니다. 진행 중과 회신 대기는 같은 열 안에서 순번을 공유합니다.
+
+- 같은 열에서 카드 위쪽 또는 아래쪽으로 끌면 대상 카드 구간의 앞뒤에 배치합니다. 다른 열로 끌면 상태를 변경합니다.
+- 카드의 구간 선택은 새 구간 맨 위로, 드래그 중 열 상단의 구간에 놓으면 맨 아래로 이동합니다. 순번 버튼에서 휠 또는 슬라이더로 숨겨진 업무까지 포함해 조정할 수 있습니다.
+- 구간 변경은 적용 우선순위와 변경 사유에 반영합니다. 구간 안에서 순서를 바꿔도 분석 결과를 다시 계산하지 않습니다. 현재 구현에는 세부 점수 계산기가 없습니다.
+- 다른 정렬과 캘린더 일별 정렬은 [사용 가이드](11-user-guide.md)를 참고하세요.
+
+## 후속 정책 제안
+
+아래 영향도·긴급도 결정표는 외부 Agent 연동 검토용입니다. 현재 목업과 화면 정렬에는 적용하지 않습니다. 특히 아래 4시간 기준은 현재 앱의 마감 임박 알림 기준인 3시간과 다릅니다.
 
 ## 입력 해석 제안
 
@@ -61,14 +81,6 @@ unknown은 **이 초안의 Agent 계산 내부에서만** medium을 임시 적�
 
 예방·개선 여부는 확정된 업무 분류 사전에 매핑한다. 분류 사전이 없으면 intangible을 자동 추측하지 않는다. quick_win은 estimated_duration이 1~2분인 단순 실행 업무(task_type=action)일 때 true를 제안한다. 0 또는 null은 false다. quick_win 때문에 P0/P1을 건너뛰지 않는다. bottleneck은 동일 우선순위 내 처리 순서에 반영하며 영향도와 중복 가산하지 않는다.
 
-## 화면 처리 순서
-
-열린 업무(todo/in_progress/waiting)의 기본 정렬은 다음 튜플이다. done/cancelled는 기본 목록에서 제외하고 상태 필터로 조회한다.
-
-`effective_priority ASC → service_class(expedite, fixed_date, standard, intangible) → current_overdue DESC → effective_due_at ASC NULLS LAST → bottleneck(true 우선) → quick_win(true 우선) → created_at ASC → id ASC`
-
-P0가 가장 높다. current_overdue는 현재 시각과 사용자 마감 적용값으로 계산한 UI 지표다. Agent의 overdue·deadline_urgency·priority는 reference_time 시점의 snapshot이며 시간이 흘렀다고 Backend가 재계산하지 않는다. 화면에서 “분석 당시 판단”과 “현재 마감 경과”를 구분한다. 업무 우선순위를 자동 재평가하려면 별도 재분석 정책이 필요하며 MVP 자동 스케줄에는 포함하지 않는다.
-
 ## 사유 코드 제안
 
 CONFIRMED_MAJOR_INCIDENT, HIGH_IMPACT, HIGH_SITUATION_URGENCY, DEADLINE_OVERDUE, DEADLINE_IMMINENT, FIXED_DEADLINE, BLOCKING_OTHER_WORK, QUICK_WIN, LOW_CONFIDENCE, UNKNOWN_INPUT, AMBIGUOUS_DUE_DATE, MISSING_EVIDENCE를 사용한다. 실제 Agent가 추가 코드를 반환할 수 있으며 Backend는 알 수 없는 코드를 버리지 않는다. 사람이 읽는 사유와 근거 문장은 별도로 보존한다.
@@ -85,8 +97,8 @@ CONFIRMED_MAJOR_INCIDENT, HIGH_IMPACT, HIGH_SITUATION_URGENCY, DEADLINE_OVERDUE,
 | 마감이 reference_time과 같음 | overdue=false, imminent |
 | 업무 요청이 없는 안내 메일 | requests=[], 정상 분석 완료 |
 
-이 예시는 제안 정책의 테스트 oracle이다. 기존 Agent의 실제 policy_version을 확정하면 기대값을 그 버전으로 교체한다.
+이 표는 제안 정책을 검증할 때 사용할 기대값입니다. 외부 Agent를 연결할 때는 해당 policy_version에 맞춰 기대값을 정합니다.
 
 ## 빠른 처리와 답장 자동화의 구분
 
-quick_win은 기존 정책의 빠른 처리 후보이며 reply_mode는 답장으로 업무를 처리할 수 있는지를 나타낸다. 답장 초안이 자동 생성되어도 우선순위 P0~P3는 유지한다. UI는 우선순위 목록과 함께 답변 대기·초안 승인 대기 목록을 제공하여 사용자가 짧은 조작으로 간단한 업무를 끝낼 수 있게 한다. 초안 생성 가능 여부는 사용자 질문·답변과 연계하며 상세 흐름은 [답장 설계](08-reply-workflow.md)를 따른다.
+quick_win은 빠른 처리 후보를 표시하고 reply_mode는 답장 방식을 정합니다. [업무 어시스턴트의 답장 처리](08-reply-workflow.md)에서 질문과 초안을 함께 확인합니다. 초안 생성만으로 우선순위가 바뀌지 않습니다.

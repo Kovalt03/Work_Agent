@@ -10,8 +10,8 @@
     "received_id": "smtp-receipt-001",
     "received_at": "2026-12-10T00:00:00Z",
     "sender": {
-      "name": "김담당",
       "email": "sender@example.com",
+      "name": "김담당",
       "department": "운영팀"
     },
     "to": [
@@ -19,6 +19,11 @@
     ],
     "subject": "오늘 보고서 검토 요청",
     "body": "오늘 오후 3시까지 운영 보고서를 검토해 주세요. 팀 회의 자료로 사용합니다. 검토는 약 20분 걸립니다.",
-    "attachments": []
-  }
+    "attachments": [],
+    "message_id": null,
+    "in_reply_to": null,
+    "references": [],
+    "reply_to": []
+  },
+  "available_tags": []
 }

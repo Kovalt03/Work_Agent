@@ -1,8 +1,8 @@
-# 로컬 MVP 구현 요약
+# O'Navi 로컬 MVP 구현 요약
 
 [화면별 사용 가이드](11-user-guide.md) · [구현 구조와 검증](12-implementation-map.md)
 
-React(front) → FastAPI Backend(back) → Mock Agent(server), Backend → SQLite를 연결했다. 기존 Agent/Ollama는 목업 경계 뒤에 연결할 수 있다. 기본 설계는 목표 구조이며 이 문서와 실행 API `/docs`가 현재 구현 범위를 나타낸다.
+React(front) → FastAPI Backend(back) → Mock Agent(server), Backend → SQLite를 연결했다. 기존 Agent/Ollama는 목업 경계 뒤에 연결할 수 있다. [API 명세](03-api-specification.md)와 실행 중인 Backend의 `/docs`에서 현재 요청 형식을 확인한다.
 
 ## 구현된 흐름
 
@@ -14,9 +14,15 @@ React(front) → FastAPI Backend(back) → Mock Agent(server), Backend → SQLit
 6. 불변 승인 snapshot과 delivery 작업을 저장하고 목업 발신함에 전송한다.
 7. 목업 접수 성공 후 연결 업무가 있으면 완료 여부를 묻는다. 새 발송은 업무 상태를 유지하며 사용자가 확인한 카드만 완료한다.
 
+## 보드와 백로그
+
+칸반과 캘린더는 검색과 필터를 공유한다. 칸반은 카드 드래그로 상태와 순번을 바꾸고 캘린더는 선택한 여러 보드의 업무를 마감·생성·시작 기준으로 보여 준다. 업무 상세에서 수정 모드를 열면 본문과 분류를 함께 저장할 수 있다.
+
+새 보드를 만들면 이전 보드를 즉시 닫고 완료한 카드만 이전 보드에 보관한다. 백로그에서 완료를 해제할 때는 이동할 보드를 확인한다. 완료 건수는 전체를 포함하고 시간과 기한 준수율은 필요한 기록을 갖춘 업무만 계산한다.
+
 ## 저장 구조
 
-`back/schema.sql`에 mails, jobs, analysis_runs, tasks, task_changes, workflows, drafts, workflow_history, deliveries, notifications, idempotency 테이블을 정의했다. 질문·답변·첨부 메타데이터와 분석 원본은 관련 행의 JSON 필드로 보존한다. 목표 설계의 개별 질문/답변/첨부 테이블은 MVP에서 합쳤다. 승인 snapshot은 deliveries에 저장하며 별도 approvals 테이블 대신 사용한다.
+`back/schema.sql`에 mails, jobs, analysis_runs, tasks, task_changes, workflows, drafts, workflow_history, deliveries, notifications, idempotency 테이블을 정의했다. 질문·답변·첨부 메타데이터와 분석 원본은 관련 행의 JSON 필드로 보존한다. 보드, 분류, 댓글, 진행 메모와 변경 추적을 포함하는 최종 구조는 [v17 데이터 모델](04-data-model.md)을 따른다. 승인 snapshot은 deliveries에 저장하며 별도 approvals 테이블 대신 사용한다.
 
 SQLite는 WAL·외래키·짧은 BEGIN IMMEDIATE 트랜잭션을 사용한다. 업무 수정과 승인에 version 검증을 적용한다. 기존 데모 DB와 분리되어 있으며 프로세스 재시작 후 내용이 유지된다.
 
@@ -30,7 +36,7 @@ SQLite는 WAL·외래키·짧은 BEGIN IMMEDIATE 트랜잭션을 사용한다. �
 | 처리 규모 | API 1개 프로세스와 내장 worker 1개, 현재 보드 변경분 조회와 가상 목록, 백로그 서버 검색과 기본 50건 단위 조회 |
 | 작업 복구 | 재시도 가능한 비발송 작업은 최초 포함 최대 3회 시도하며 만료된 lease를 회수한다. send_unknown 자동 재전송 금지 |
 | 상대 날짜 | 목업의 오늘 표현은 기준 시각+3시간. 실제 정책 날짜 해석 아님 |
-| 업무 편집 | content/priority/status/due_at/needs_review 적용값을 수정, 분석 원본 JSON은 보존. override 복원 API는 없음 |
+| 업무 편집 | content/description/priority/status/due_at/needs_review 및 분류 적용값을 수정, 분석 원본 JSON은 보존. override 복원 API는 없음 |
 | 초안 편집 | 수신자·제목·본문 UI, API는 cc도 지원. 첨부 발신 없음 |
 | 초안 이력 | 변경 전 초안과 생성 응답, 사용자 답변 snapshot 저장 |
 | 재분석 | 후보 분석 결과를 메일 상세에 표시, 기존 업무 유지 |
@@ -39,7 +45,7 @@ SQLite는 WAL·외래키·짧은 BEGIN IMMEDIATE 트랜잭션을 사용한다. �
 | 취소 | 발송 승인 전 workflow 취소 가능. 발송 요청 후 취소 불가 |
 | 배달 보장 | sent는 목업 서버 접수. 실제 수신·열람을 의미하지 않음 |
 
-운영 배포를 위해서는 세션 인증, 실메일 발송 어댑터, 네트워크 경계, 목록 페이지네이션, 마이그레이션·백업 운영을 추가한다. `APP_ENV=production` 실행은 거부한다.
+운영 배포를 위해서는 세션 인증, 실메일 발송 어댑터, 네트워크 경계, 메일 등 대량 목록의 페이지 처리와 정기 백업·복구 검증을 추가한다. `APP_ENV=production` 실행은 거부한다.
 
 ## 검증
 
@@ -55,12 +61,12 @@ React 테스트는 명시적 확인 전 승인 비활성화, 초안 편집 시 �
 
 진행 중 진입 시 비어 있는 started_at을 기록하고, 완료로 바뀔 때 completed_at을 기록한다. 완료 상태를 반복 저장해도 완료 시각과 version을 갱신하지 않는다. 재개하거나 제외하면 현재 completed_at을 비우며 이전 시각은 변경 이력에 보존한다. 할 일에서 바로 완료하는 경우 시작 시각을 임의 생성하지 않는다. 할 일 복귀 시 started_at을 비운다. 회신 대기만으로 시작 시각을 기록하지 않는다. [통계 산정 기준](11-user-guide.md#시간과-통계)을 참고한다.
 
-POST /api/tasks/{id}/notes는 {content}를 받고 201로 저장된 메모를 반환한다. 메모는 1~5,000자이며 공백만 있는 입력은 거부한다. GET /api/tasks/{id}/history는 kind=change인 상태/수정 이력(before, after)과 kind=note인 진행 메모(content)를 최신순으로 반환한다. 메모는 원문 변경·삭제를 제공하지 않으며 추가 메모로 정정한다. 메모만 남겨도 task version·초안·분석 작업은 변경되지 않는다.
+POST /api/tasks/{tid}/notes는 {content}를 받고 201로 저장된 메모를 반환한다. 메모는 1~5,000자이며 공백만 있는 입력은 거부한다. GET /api/tasks/{tid}/history는 kind=change인 상태/수정 이력(before, after)과 kind=note인 진행 메모(content)를 최신순으로 반환한다. 메모는 원문 변경·삭제를 제공하지 않으며 추가 메모로 정정한다. 메모만 남겨도 task version·초안·분석 작업은 변경되지 않는다.
 
-현재 스키마는 v17이다. 과거 v2 이관에서 작업 시각을 도입했다. 기존 완료 업무는 완료 전환 이력의 시각을 복구하고, 이력이 없으면 기존 updated_at을 대체값으로 사용한다. 따라서 이력이 없는 기존 업무의 완료 시각은 정확한 완료 시점이 아닐 수 있다. 마이그레이션 전 로컬 DB는 SQLite backup API로 백업한다. 신규 변경은 실제 전환 시각을 기록한다.
+현재 스키마는 v17이다. 과거 v2 이관에서 작업 시각을 도입했다. 기존 완료 업무는 완료 전환 이력의 시각을 복구하고, 이력이 없으면 기존 updated_at을 대체값으로 사용한다. 따라서 이력이 없는 기존 업무의 완료 시각은 정확한 완료 시점이 아닐 수 있다. 자동 백업은 제공하지 않는다. 갱신 전에 사용자가 SQLite backup API 등으로 별도 백업을 만든다. 신규 변경은 실제 전환 시각을 기록한다.
 
 발송 대기·진행·결과 미확정 상태에서의 업무 변경 제한은 유지한다. 진행 메모는 발송 내용을 바꾸지 않으므로 추가할 수 있다.
 
 ## 후속 자동 관리 설계와의 구분
 
-[업무 수명주기 자동 관리](10-task-lifecycle-policy.md)는 다음 단계 설계다. 현재 코드에는 후속 메일의 업무 연결·자동 휴면·자동 보관·기간 평가 스케줄러가 없으며, 7일·30일 제안 정책도 동작하지 않는다. 현재 구현된 수동 상태 관리와 메모는 향후 자동 판단을 수정하는 보조 수단으로 유지한다.
+[업무 수명주기 자동 관리](10-task-lifecycle-policy.md)는 다음 단계 설계다. 현재 코드에는 후속 메일의 업무 연결·자동 휴면·경과 기간에 따른 자동 보관·기간 평가 스케줄러가 없으며, 7일·30일 제안 정책도 동작하지 않는다. 현재 구현된 수동 상태 관리와 메모는 향후 자동 판단을 수정하는 보조 수단으로 유지한다.
