@@ -17,7 +17,7 @@ export function BoardHeader({board,edit,add}) {
   </section>;
 }
 
-function dateValue(date) {
+export function dateValue(date) {
   return [date.getFullYear(),date.getMonth()+1,date.getDate()].map(v=>String(v).padStart(2,'0')).join('-');
 }
 

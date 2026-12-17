@@ -9,6 +9,8 @@ import { api, key } from './api';
 import './style.css';
 import {CardDetail,CardForm,Comments} from './CardDetail';
 import './onavi.css';
+import CalendarBoards,{useCalendarArchive} from './CalendarBoards';
+import TaskCalendar,{BoardView} from "./TaskCalendar";
 import {ReplyTasks,CompletionPrompt} from './ReplyTasks';
 import {ReplyAssistant,AnswerForm,isActiveReply} from './ReplyAssistant';
 import TaskLinks from './TaskLinks';
@@ -32,6 +34,12 @@ function taskLocked(task, workflows) {
 
 export default function App() {
   const [newCard,setNewCard]=useState(null);
+  const [calendar,setCalendar]=useState(false);
+  const [month,setMonth]=useState(()=>new Date());
+  function addCard(status,date){
+    const due=date?new Date(date.getFullYear(),date.getMonth(),date.getDate(),18):null;
+    setNewCard({status,due_at:due?.toISOString()});
+  }
   const [boardDraft,setBoardDraft]=useState(null);
   const commentsHeading = useRef(null);
   const [boardTaskId, setBoardTaskId] = useState(null);
@@ -106,6 +114,11 @@ export default function App() {
   const canonicalTasks=useMemo(()=>data.tasks.filter(t=>!t.merged_into&&!t.archived_board_id).map(enrich),[data.tasks,enrich]);
   const [transfer,setTransfer] = useState(null);
   const currentBoard = data.boards.find(b=>!b.closed_at);
+  const [selection,setSelection]=useState(['current']);
+  const archive=useCalendarArchive(data,selection,calendar && page==='tasks');
+  function includeCurrent(){
+    setSelection(ids=>ids.includes('current')?ids:['current',...ids]);
+  }
   function openBoardForm(editing) {
     setError('');
     setBoardDraft({editing,board:currentBoard});
@@ -130,6 +143,7 @@ export default function App() {
     }}), `${target.name} 보드의 ‘${labels[status]}’ 상태로 이동했습니다.`);
     if (!ok) return;
     setTransfer(null);
+    includeCurrent();
     resetFilters(status==='cancelled'?'cancelled':null);
     setBoardTaskId(task.id);
     setPage('tasks');
@@ -157,18 +171,24 @@ export default function App() {
       });
     }
   }
+  const boardNames=new Map(data.boards.map(b=>[b.id,b.name]));
+  const activeIds=new Set(archive.cards.length?canonicalTasks.map(t=>t.id):[]);
+  const scoped=calendar && page==='tasks' ? [
+    ...(selection.includes('current')?canonicalTasks:[]),
+    ...archive.cards.filter(t=>!activeIds.has(t.id)&&selection.includes(t.archived_board_id)).map(enrich)
+  ].map(t=>({...t,boardName:boardNames.get(t.archived_board_id??currentBoard?.id)})) : canonicalTasks;
   const labelCounts=new Map();
-  for(const task of canonicalTasks){
+  for(const task of scoped){
     if(task.status!=='cancelled')for(const {id} of task.labels)labelCounts.set(id,(labelCounts.get(id)||0)+1);
   }
-  const candidates=prepareTasks(ordered,data).filter(t=>
+  const candidates=prepareTasks(scoped===canonicalTasks?ordered:orderedTasks(scoped),scoped===canonicalTasks?data:{...data,tasks:data.tasks.concat(archive.cards)}).filter(t=>
     t.searchText.includes(term) &&
     matchesTags(t.labels,projects,'any') &&
     matchesTags(t.labels,tagFilters,tagMatch));
   const {items,counts}=filterBoard(candidates,filters);
   const visibleTasks=sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
   const extraCount=detailCount(filters);
-  const activeTask = canonicalTasks.find(t=>t.id===boardTaskId);
+  const activeTask = scoped.find(t=>t.id===boardTaskId);
   function openComments(id) {
     openCard(id);
     requestAnimationFrame(()=>commentsHeading.current?.focus());
@@ -214,6 +234,7 @@ export default function App() {
     if(task){
       setPage('tasks');
       resetFilters();
+      includeCurrent();
       await openCard(task.id);
     }else if(replies.some(w=>w.id===workflowId))showAssistant(workflowId);
     else if(workflowId && data.workflows.some(w=>w.id===workflowId))setSelected({kind:'workflow',id:workflowId});
@@ -268,8 +289,11 @@ export default function App() {
         </div>}
         {error && <div className="error app-error" role="alert">{error}<button onClick={() => setError('')} aria-label="오류 닫기"><X size={16}/></button></div>}
         {page === 'tasks' && <div className={'board-layout'+(activeTask?' split':'')}><div className="board-main">
-          {currentBoard && <BoardHeader board={currentBoard} edit={()=>openBoardForm(true)} add={()=>setNewCard("todo")}/>}
+          {currentBoard && <BoardHeader board={currentBoard} edit={()=>openBoardForm(true)} add={()=>addCard("todo")}/>}
           <div className="kanban-tools">
+            <BoardView calendar={calendar} change={setCalendar}/>
+            {calendar && currentBoard && <CalendarBoards boards={data.boards} selection={selection}
+              apply={ids=>{setSelection(ids);setBoardTaskId(null);}}/>}
             <strong>{visibleTasks.length}건</strong>
             <SearchField label="검색" placeholder="업무·태그·메일·발신자" value={query} onChange={setQuery}/>
             <button className="filter-pill" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}>
@@ -287,17 +311,21 @@ export default function App() {
             <TagFilter act={act} busy={busy} counts={labelCounts} labels={data.classification.labels.filter(l=>l.kind==='tag')}
               selected={tagFilters} onChange={setTagFilters} mode={tagMatch} onModeChange={setTagMatch}/>
           </div>
-          {!loading && !visibleTasks.length && <p className="hint" role="status">
+          {!loading && !archive.loading && !archive.error && !visibleTasks.length && <p className="hint" role="status">
             {filters.includes('unread') ? '현재 조건에 맞는 미확인 업무가 없습니다.' : '조건에 맞는 업무가 없습니다.'}
           </p>}
-          {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard key={currentBoard?.id} tasks={visibleTasks} searching={!!(term||filters.length||projects.length||tagFilters.length)}
+          {archive.error && <p role="alert">이전 보드를 불러오지 못했습니다. {archive.error} <button className="quiet" onClick={archive.retry}>다시 시도</button></p>}
+          {loading || archive.loading ? <p>업무를 불러오는 중…</p> : calendar?
+            <TaskCalendar key={currentBoard?.id} month={month} setMonth={setMonth} tasks={visibleTasks}
+              activeId={boardTaskId} onOpen={openCard} onAdd={date=>addCard('todo',date)}/> :
+            <TaskBoard key={currentBoard?.id} tasks={visibleTasks} searching={!!(term||filters.length||projects.length||tagFilters.length)}
             filterKey={JSON.stringify([term,filters,projects,tagFilters,tagMatch,sortOrder])}
             canMove={task => !busy && !taskLocked(task, data.workflows)}
             ordered={sortOrder==='priority'} onPriority={placeTask}
             onArrange={task=>{setError('');arrange(task);}}
             onMove={(task,status) => act(() => api(`/tasks/${task.id}`, {
               method:'PATCH', body:{expected_version:task.version,status}
-            }), '상태를 변경했습니다.')} active={activeTask} onOpen={openCard} onComments={openComments} onMail={id=>selectMail({kind:'mail',id})} add={setNewCard}/>}
+            }), '상태를 변경했습니다.')} active={activeTask} onOpen={openCard} onComments={openComments} onMail={id=>selectMail({kind:'mail',id})} add={addCard}/>}
           </div>
           {activeTask && <aside className="board-detail compact-board" aria-label="업무 상세 패널">{renderTaskPanel(activeTask)}</aside>}
         </div>}
@@ -357,9 +385,11 @@ export default function App() {
     </Modal>}
     {newCard && <Modal className="task-modal" title="업무 추가" onClose={()=>setNewCard(null)}>
       {error && <p role="alert">{error}</p>}
-      <CardForm labels={data.classification.labels} task={{status:newCard}} busy={busy} cancel={()=>setNewCard(null)} save={async body=>{
+      <CardForm labels={data.classification.labels} task={newCard} busy={busy} cancel={()=>setNewCard(null)} save={async body=>{
         let created;
         if(await act(async()=>{created=await api('/tasks',{method:'POST',body});},'업무를 등록했습니다.')){
+          includeCurrent();
+          if(calendar && created.due_at)setMonth(new Date(created.due_at));
           resetFilters();setNewCard(null);setBoardTaskId(created.id);
         }
       }}/>
