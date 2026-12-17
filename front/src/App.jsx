@@ -186,7 +186,8 @@ export default function App() {
     matchesTags(t.labels,projects,'any') &&
     matchesTags(t.labels,tagFilters,tagMatch));
   const {items,counts}=filterBoard(candidates,filters);
-  const visibleTasks=sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
+  const displayOrder=calendar?'due':sortOrder;
+  const visibleTasks=displayOrder==='priority'?items:sortTasks(items,data.mails,displayOrder);
   const extraCount=detailCount(filters);
   const activeTask = scoped.find(t=>t.id===boardTaskId);
   function openComments(id) {
@@ -299,7 +300,7 @@ export default function App() {
             <button className="filter-pill" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}>
               필터{extraCount>0 ? ` · ${extraCount}` : ''} {filtersOpen?'▴':'▾'}
             </button>
-            <TaskSort value={sortOrder} onChange={setSortOrder}/>
+            {!calendar && <TaskSort value={sortOrder} onChange={setSortOrder}/>}
             {!!(filters.length||projects.length||query||tagFilters.length) &&
               <button className="quiet" onClick={()=>resetFilters()}>필터 초기화</button>}
             <button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button>

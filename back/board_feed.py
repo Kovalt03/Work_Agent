@@ -70,7 +70,7 @@ def active(since):
                     WHERE archived_board_id IS NOT NULL AND merged_into IS NULL''').fetchone()[0]}
 
 
-def archive(q, board_id, order, limit, offset):
+def archive(q, board_id, order, limit, offset, stats=False):
     with connection() as db:
         db.execute('BEGIN')
         where = 't.archived_board_id IS NOT NULL AND t.merged_into IS NULL'
@@ -91,7 +91,11 @@ def archive(q, board_id, order, limit, offset):
         params.update(limit=limit, offset=offset)
         rows = db.execute(f"""SELECT {CARD_COLUMNS} FROM tasks t WHERE {where}
             ORDER BY {sort},t.id LIMIT :limit OFFSET :offset""", params)
-        return {'items': [task_data(r) for r in rows], 'counts': counts}
+        result = {'items': [task_data(r) for r in rows], 'counts': counts}
+        if stats:
+            from .work_time import statistics
+            result['stats'] = statistics(db, where, params)
+        return result
 
 
 def reply_references(db):

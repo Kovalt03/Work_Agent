@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCheck, Clock3, MessageSquareText, Play, RotateCcw, Zap } from 'lucide-react';
+import { duration } from './WorkTime';
 import { api } from './api';
 
 export const taskStatuses = {
@@ -81,6 +82,9 @@ function changeTitle(entry) {
 }
 
 export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
+  const [timing,setTiming]=useState(null);
+  const running=timing?.progress_since;
+  const liveSeconds=running?Math.max(0,(Date.now()-Date.parse(running))/1000):0;
   const [entries, setEntries] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -89,7 +93,7 @@ export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
     let active = true;
     setLoading(true);
     api(`/tasks/${task.id}/history`).then(result => {
-      if (active) { setEntries(result.items); setError(''); }
+      if (active) { setTiming(result.timing); setEntries(result.items); setError(''); }
     }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [task.id, task.version]);
@@ -103,8 +107,13 @@ export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
   }
   return <section className="task-activity">
     <h3>진행 기록</h3>
-    <div className="task-dates"><div><span>처음 시작</span><strong>{task.started_at ? dateLabel(task.started_at) : '시작 기록 없음'}</strong></div><div><span>현재 완료 시각</span><strong>{task.completed_at ? dateLabel(task.completed_at) : '미완료'}</strong></div></div>
-    <p className="hint">완료 후 다시 진행하면 이전 완료 기록은 이력에 남습니다.</p>
+    <div className="task-dates">
+      <div><span>최초 진행 시각</span><strong>{dateLabel(timing?.first_progress_at)}</strong></div>
+      <div><span>최종 완료 시각</span><strong>{task.completed_at ? dateLabel(task.completed_at) : '미완료'}</strong></div>
+      <div><span>누적 작업 시간{running?' · 진행 중':''}</span><strong>{duration(timing?.work_seconds==null?null:timing.work_seconds+liveSeconds)}</strong></div>
+      <div><span>생성부터 완료까지</span><strong>{duration(timing?.elapsed_seconds)}</strong></div>
+    </div>
+    <p className="hint">작업 시간은 ‘진행 중’이었던 구간만 합산합니다. 다시 진행하면 이전 작업 시간에 이어서 누적됩니다.</p>
     <label className="progress-note">진행 메모
       <textarea rows={5} wrap="soft" maxLength={5000} value={note} onChange={e=>setNote(e.target.value)}
         placeholder="처리한 내용이나 다음에 할 일을 입력하세요."/>

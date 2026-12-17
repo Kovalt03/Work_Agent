@@ -45,11 +45,12 @@ test('progress note is appended and preserves displayed status history',async()=
   const user=userEvent.setup();
   const fetch=vi.fn(async(url,options)=>({ok:true,json:async()=> options?.method==='POST'
     ? {id:'n1',kind:'note',content:JSON.parse(options.body).content,created_at:'2026-12-11T02:00:00Z'}
-    : {items:[{id:'c1',kind:'change',before:{status:'todo'},after:{status:'in_progress'},created_at:'2026-12-11T01:00:00Z'}]}}));
+    : {timing:{work_seconds:5400,elapsed_seconds:7200},items:[{id:'c1',kind:'change',before:{status:'todo'},after:{status:'in_progress'},created_at:'2026-12-11T01:00:00Z'}]}}));
   vi.stubGlobal('fetch',fetch);
   const act=async(fn)=>{await fn();return true;};
   render(<TaskActivity task={task} act={act}/>);
   await screen.findByText('할 일 → 진행 중');
+  expect(screen.getByText('1시간 30분')).toBeTruthy();
   await user.type(screen.getByLabelText('진행 메모'),'검토 완료{Enter}{Enter}승인 회신을 기다리는 중');
   await user.click(screen.getByRole('button',{name:'메모 추가'}));
   expect((await screen.findByText(/승인 회신을 기다리는 중/)).textContent).toBe('검토 완료\n\n승인 회신을 기다리는 중');

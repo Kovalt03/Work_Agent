@@ -35,7 +35,7 @@ beforeEach(() => {
       const params=new URLSearchParams(path.split('?')[1]);
       const items=boardTasks.filter(t=>t.archived_board_id && (!params.has('board_id')||t.archived_board_id===Number(params.get('board_id'))) && (t.content+' '+t.description).includes(params.get('q')))
         .sort((a,b)=>(Date.parse(b.completed_at)-Date.parse(a.completed_at))*(params.get('order')==='old'?-1:1));
-      data={items,counts:{1:items.length}};
+      data={items,counts:{1:items.length},stats:params.has('stats')?{tracked:1,total_seconds:5400,avg_work:5400,avg_elapsed:7200,deadlines:2,on_time:1}:null};
     }
     else if(path==='/demo/samples')data=[];
     else if(path.startsWith('/demo/seed?'))data={queued:30};
@@ -342,12 +342,15 @@ test('backlog sorts completed work and keeps the search when closing detail',asy
   render(<App/>);
   await user.click(await screen.findByRole('button',{name:/백로그/}));
   const list=within(screen.getByRole('region',{name:'완료 업무'}));
-  const first=()=>list.getAllByRole('button')[0].textContent;
+  const first=()=>list.getAllByRole('button',{name:/가이드|보고서/})[0].textContent;
   await list.findByText('보고서');
   expect(first()).toContain('보고서');
   await user.selectOptions(list.getByLabelText('완료 업무 정렬'),'old');
   await list.findByText('가이드');
   expect(first()).toContain('가이드');
+  await user.click(list.getByRole('button',{name:'통계'}));
+  expect(await list.findByText('50%')).toBeTruthy();
+  expect(list.getByText('2시간')).toBeTruthy();
   await user.type(list.getByLabelText('백로그 검색'),'자료');
   await user.click(await list.findByText('가이드'));
   await user.click(screen.getByLabelText('상세 닫기'));
@@ -355,6 +358,8 @@ test('backlog sorts completed work and keeps the search when closing detail',asy
   expect(list.getByLabelText('백로그 검색').value).toBe('자료');
   await list.findByText('가이드');
   expect(first()).toContain('가이드');
+  await user.click(list.getByRole('button',{name:'통계'}));
+  expect(list.queryByLabelText('완료 업무 통계')).toBeNull();
 });
 
 test('board creation previews all current tasks and cancels without creating a board',async()=>{
@@ -452,7 +457,9 @@ test('calendar shares board search, opens details and preselects the local day f
   boardTasks=[{...task,due_at:due.toISOString()},{...task,id:'second',mail_id:null,content:'다른 업무'}];
   const user=userEvent.setup();render(<App/>);
   await user.type(await screen.findByLabelText('검색'),'일정');
+  await user.selectOptions(screen.getByLabelText('업무 정렬'),'completed');
   await user.click(screen.getByRole('button',{name:'캘린더'}));
+  expect(screen.queryByLabelText('업무 정렬')).toBeNull();
   expect(screen.getByText('마감 미정 0건')).toBeTruthy();
   await user.click(screen.getByText(task.content));
   expect(screen.getByLabelText('업무 상세 패널')).toBeTruthy();
@@ -462,6 +469,7 @@ test('calendar shares board search, opens details and preselects the local day f
   expect(screen.getByLabelText('마감 일시').value).toBe(today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-12T18:00');
   await user.click(screen.getByText('취소'));
   await user.click(screen.getByRole('button',{name:'칸반'}));
+  expect(screen.getByLabelText('업무 정렬').value).toBe('completed');
   expect(screen.getByLabelText('검색').value).toBe('일정');
   expect(screen.queryByText('다른 업무')).toBeNull();
 });
@@ -474,7 +482,12 @@ test('calendar combines selected boards without changing kanban scope',async()=>
   const user=userEvent.setup();render(<App/>);
   await user.click(await screen.findByRole('button',{name:'캘린더'}));
   await user.click(await screen.findByText(/보드 선택 ·/));
-  await user.click(screen.getByRole('checkbox',{name:/지난 주간/}));
+  const search=screen.getByLabelText('보드 이름 검색');
+  await user.type(search,'없는 이름');
+  await user.click(screen.getByText('검색어 지우기'));
+  await user.type(search,'지난');
+  expect(screen.getByText('검색 결과 1개')).toBeTruthy();
+  await user.click(screen.getByText('검색 결과 선택'));
   await user.click(screen.getByText('2개 보드 적용'));
   await user.click(await screen.findByRole('button',{name:/일.*마감 2건/}));
   const dialog=within(screen.getByRole('dialog'));

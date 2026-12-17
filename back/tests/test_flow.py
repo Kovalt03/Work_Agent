@@ -535,3 +535,31 @@ def test_demo_batches_are_repeatable_and_label_only_seeded_cards(client):
     catalog=client.get('/api/classifications').json()
     assert len(catalog['assignments'])==10
     assert {l['kind'] for l in catalog['labels']}=={'project','tag'}
+
+
+def test_progress_time_and_filtered_archive_stats(client, monkeypatch):
+    from back import main, service
+    def stamp(hour):
+        return f'2026-04-20T{hour:02d}:00:00Z'
+
+    monkeypatch.setattr(main, 'now', lambda: stamp(8))
+    task = client.post('/api/tasks', json={'content': '시간 확인', 'due_at': stamp(16)}).json()
+    path = '/api/tasks/' + task['id']
+    for hour, status in [(9, 'waiting'), (10, 'in_progress'), (11, 'waiting'), (12, 'in_progress'),
+                         (14, 'done'), (15, 'in_progress'), (17, 'done')]:
+        monkeypatch.setattr(service, 'now', lambda: stamp(hour))
+        task = client.patch(path, json={'expected_version': task['version'], 'status': status}).json()
+        if hour == 15:
+            info = client.get(path + '/history').json()['timing']
+            assert info['progress_since'] == stamp(15) and info['work_seconds'] == 10800
+            assert info['elapsed_seconds'] is None
+    assert client.get(path + '/history').json()['timing'] == {
+        'first_progress_at': stamp(10), 'progress_since': None,
+        'work_seconds': 18000, 'elapsed_seconds': 32400}
+    client.post('/api/tasks', json={'content': '즉시 완료', 'status': 'done'})
+    client.post('/api/boards', json={'name': '다음', 'current_id': 1})
+    stats = client.get('/api/backlog?stats=true&limit=1&board_id=1').json()['stats']
+    assert stats == {'tracked': 1, 'total_seconds': 18000, 'avg_work': 18000,
+                     'avg_elapsed': 16200, 'deadlines': 1, 'on_time': 0}
+    assert client.get('/api/backlog?stats=true&q=시간').json()['stats']['avg_elapsed'] == 32400
+    assert client.get('/api/backlog?stats=true&q=즉시').json()['stats']['avg_work'] is None

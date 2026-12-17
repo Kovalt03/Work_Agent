@@ -172,9 +172,9 @@ def current_cards(since: int | None = None):
 
 
 @app.get('/api/backlog')
-def archive_cards(q: str = '', board_id: int | None = None, order: str = 'recent',
+def archive_cards(q: str = '', board_id: int | None = None, order: str = 'recent', stats: bool = False,
                   limit: int = Query(50, ge=1), offset: int = Query(0, ge=0)):
-    return board_feed.archive(q, board_id, order, limit, offset)
+    return board_feed.archive(q, board_id, order, limit, offset, stats)
 
 
 @app.get('/api/tasks/{tid}/comments')
@@ -315,7 +315,12 @@ def task_history(tid: str):
                    for r in db.execute(f'SELECT * FROM task_changes WHERE task_id IN ({placeholders})', members)]
         notes = [{**dict(r), 'kind': 'note'} for r in
                  db.execute(f'SELECT * FROM task_notes WHERE task_id IN ({placeholders})', members)]
-        return {'items': sorted(changes + notes, key=lambda r: (r['created_at'], r['id']), reverse=True)}
+        from .work_time import timing
+        events = [{'previous': c['before']['status'], 'following': c['after']['status'],
+                   'stamp': c['after'].get('updated_at') or c['created_at']}
+                  for c in sorted(changes, key=lambda c: (c['created_at'], c['after'].get('version', 0)))
+                  if c['task_id'] == tid and c['before']['status'] != c['after']['status']]
+        return {'timing': timing(task, events), 'items': sorted(changes + notes, key=lambda r: (r['created_at'], r['id']), reverse=True)}
 
 
 @app.post('/api/tasks/{tid}/notes', status_code=201)

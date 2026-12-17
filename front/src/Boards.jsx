@@ -1,7 +1,8 @@
+import {ArchiveStats} from './WorkTime';
 import {api} from './api';
 import SearchField from './SearchField';
 import React, {useEffect,useState} from 'react';
-import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
+import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Layers3, ChartColumn, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
 
 export function period(board) {
   return board.start_date ? `${board.start_date} ~ ${board.end_date}` : '일정 미지정';
@@ -115,6 +116,7 @@ export function Backlog({boards,enrich,revision,renderDetail}) {
   const [boardId,choose]=useState(null);
   const [taskId,open]=useState(null);
   const [search,setSearch]=useState('');
+  const [stats,showStats]=useState(false);
   const [order,sort]=useState('recent');
   const board=boards.find(b=>b.id===boardId);
   const names=new Map(boards.map(b=>[b.id,b.name]));
@@ -123,6 +125,7 @@ export function Backlog({boards,enrich,revision,renderDetail}) {
   const [result,setResult]=useState(null);
   const [error,setError]=useState('');
   const params=new URLSearchParams({q:needle,order});
+  if(stats)params.set('stats','true');
   if(board)params.set('board_id',board.id);
   const path='/backlog?'+params;
   const shown=result?.path===path?result.items.length:0;
@@ -174,6 +177,7 @@ export function Backlog({boards,enrich,revision,renderDetail}) {
         <div className="archive-tools">
           <SearchField label="백로그 검색" placeholder="제목, 내용, 보드, 태그 검색" value={search}
             onChange={value=>{setSearch(value);open(null);}}/>
+          <button className="secondary stats-toggle" aria-pressed={stats} onClick={()=>showStats(!stats)}><ChartColumn size={15}/>통계</button>
           <label className="archive-sort"><ArrowUpDown size={15}/>
             <select aria-label="완료 업무 정렬" value={order} onChange={e=>{sort(e.target.value);}}>
               <option value="recent">최근 완료순</option><option value="old">오래된 순</option>
@@ -181,6 +185,7 @@ export function Backlog({boards,enrich,revision,renderDetail}) {
             </select>
           </label>
         </div>
+        {stats && !loading && result?.stats && <ArchiveStats stats={result.stats}/>}
       </div>
       {error?<p role="alert">{error}</p>:loading?<p className="hint">완료 업무를 불러오는 중…</p>:!rows.length ? <div className="empty">
         <Archive size={34}/><h3>{empty}</h3>
