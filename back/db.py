@@ -160,6 +160,10 @@ def initialize():
                 BEGIN UPDATE notifications SET deleted_at=CURRENT_TIMESTAMP,event_key='retired:'||id
                 WHERE event_key='due:'||OLD.id||':'||OLD.due_at; END""")
             db.execute('INSERT INTO schema_version VALUES(13)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=14').fetchone():
+            from . import board_feed
+            board_feed.install(db)
+            db.execute('INSERT INTO schema_version VALUES(14)')
 
 
 def enqueue(db, kind, entity_id, payload):

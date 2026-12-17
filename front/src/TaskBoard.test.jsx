@@ -12,8 +12,8 @@ const tasks = ['todo','in_progress','waiting','done','cancelled'].map(status =>
 test('board keeps completed tasks, groups waiting tasks and omits exclusions', () => {
   render(<Kanban tasks={tasks.filter(t => matchesTask(t,'board',''))} canMove={()=>true}/>);
   const lane = name => within(screen.getByRole('region',{name}));
-  expect(lane('할 일').getAllByRole('button')).toHaveLength(1);
-  expect(lane('진행 중').getAllByRole('button')).toHaveLength(2);
+  expect(lane('할 일').getAllByRole('article')).toHaveLength(1);
+  expect(lane('진행 중').getAllByRole('article')).toHaveLength(2);
   expect(lane('완료').getByText('업무 done')).toBeTruthy();
   expect(screen.queryByText('업무 cancelled')).toBeNull();
 });
@@ -102,4 +102,19 @@ test('card links open the matching mail and comments independently of status cha
   fireEvent.click(screen.getByRole('button',{name:/댓글 1개 보기/}));
   expect(onComments).toHaveBeenCalledWith(task.id);
   expect(onMove).not.toHaveBeenCalled();
+});
+
+test('date and priority sections fold independently and filters reveal matches',()=>{
+  const items=[tasks[0],{...tasks[3],completed_at:'2001-03-20T01:00:00Z'}];
+  const renderBoard=searching=><Kanban tasks={items} searching={searching} canMove={()=>true}/>;
+  const view=render(renderBoard(false));
+  expect(screen.queryByText('업무 done')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/이전 완료/}));
+  expect(screen.getByText('업무 done')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:/높음/}));
+  expect(screen.queryByText('업무 todo')).toBeNull();
+  view.rerender(renderBoard(true));
+  expect(screen.getByText('업무 todo')).toBeTruthy();
+  view.rerender(renderBoard(false));
+  expect(screen.queryByText('업무 todo')).toBeNull();
 });

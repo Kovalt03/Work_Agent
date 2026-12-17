@@ -1,7 +1,10 @@
+import Composer from './Composer';
+import {fetchChanges,classificationIndex} from './boardData';
+import Modal from './Modal';
 import SearchField from './SearchField';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { BoardHeader, BoardForm, Backlog, period } from "./Boards";
-import { Archive, ArrowDownLeft, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Archive, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
 import {CardDetail,CardForm,Comments} from './CardDetail';
@@ -12,7 +15,7 @@ import TaskLinks from './TaskLinks';
 import {BoardFilters,prepareTasks,filterBoard,detailCount} from './BoardFilters';
 import TaskOrder,{orderedTasks} from './TaskOrder';
 import TaskBoard,{laneFor} from './TaskBoard';
-import {TagFilter, matchesTags, AddLabel} from './TagPicker';
+import {TagFilter, matchesTags} from './TagPicker';
 import Notifications,{CountBadge,eventNames,markRead} from './Notifications';
 import { TaskSort, sortTasks } from './TaskSort';
 import { TaskStatusSummary, TaskActivity, taskStatuses } from './TaskProgress';
@@ -34,7 +37,7 @@ export default function App() {
   const [boardTaskId, setBoardTaskId] = useState(null);
   const [folder,setFolder] = useState('inbox');
   const [page, setPage] = useState('tasks');
-  const [projectFilter,setProjectFilter]=useState('');
+  const [projects,setProjects]=useState([]);
   const [tagFilters,setTagFilters]=useState([]);
   const [tagMatch,setTagMatch]=useState('all');
   const [sortOrder, setSortOrder] = useState('priority');
@@ -49,7 +52,7 @@ export default function App() {
   function resetFilters(status) {
     setFilters(status==='open' ? ['todo','in_progress','waiting'] :
       taskStatuses[status] || status==='quick' || status==='urgent' ? [status] : []);
-    setProjectFilter('');
+    setProjects([]);
     setTagFilters([]);
     setQuery('');
     setBoardTaskId(null);
@@ -58,20 +61,33 @@ export default function App() {
   const [composer, setComposer] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(new URLSearchParams(window.location.search).has('notifications'));
   const [busy, setBusy] = useState(false);
+  const snapshot=useRef(null);
+  const sequence=useRef(0);
+  const [,tick]=useState(0);
   const refresh = useCallback(async () => {
+    const request=++sequence.current;
     try {
-      const [tasks,mails,workflows,deliveries,notifications,classification] = await Promise.all(['/tasks','/mails','/reply-workflows','/deliveries','/notifications','/classifications'].map(p => api(p)));
-      setData({comments:tasks.comments||[],boards:tasks.boards||[],tasks:tasks.items,mails:mails.items,workflows:workflows.items,deliveries:deliveries.items,notifications:notifications.items,unread:notifications.unread_count,unreadMail:notifications.unread_mail??Object.fromEntries(notifications.items.filter(n=>!n.read_at && n.type==="mail.received").map(n=>[n.mail_id,n.id])),classification});
-    } catch(e) { setError(e.message); }
-    finally { setLoading(false); }
+      const next=await fetchChanges(snapshot.current);
+      if(request!==sequence.current)return;
+      if(next!==snapshot.current){
+        snapshot.current=next;
+        setData(next);
+      }
+    } catch(e) { if(request===sequence.current)setError(e.message); }
+    finally { if(request===sequence.current)setLoading(false); }
   }, []);
   useEffect(() => {
     refresh();
     const stream = new EventSource('/api/events');
-    Object.keys(eventNames).forEach(event => stream.addEventListener(event, refresh));
+    let pendingRefresh;
+    function scheduleRefresh(){
+      pendingRefresh??=setTimeout(()=>{pendingRefresh=null;refresh();},400);
+    }
+    Object.keys(eventNames).forEach(event => stream.addEventListener(event, scheduleRefresh));
     // Polling also recovers in-progress state changes that do not emit terminal events.
     const timer = setInterval(refresh, 5000);
-    return () => { stream.close(); clearInterval(timer); };
+    const clock=setInterval(()=>tick(n=>n+1),60000);
+    return () => { stream.close();clearTimeout(pendingRefresh);clearInterval(timer);clearInterval(clock); };
   }, [refresh]);
   useEffect(() => { if (toast) { const id = setTimeout(() => setToast(''), toast.restore?7000:4000); return () => clearTimeout(id); } }, [toast]);
   useEffect(() => {
@@ -86,9 +102,8 @@ export default function App() {
     catch(e) { setError(e.message); return false; }
     finally { setBusy(false); }
   };
-  const allTasks = data.tasks.filter(t=>!t.merged_into).map(t=>({...t,comments:(data.comments||[]).filter(c=>c.task_id===t.id),labels:data.classification.assignments.filter(a=>a.task_id===t.id).map(a=>data.classification.labels.find(l=>l.id===a.label_id)).filter(Boolean),suggestionCount:data.classification.suggestions.filter(s=>s.task_id===t.id).length}));
-  const canonicalTasks = allTasks.filter(t=>!t.archived_board_id);
-  const archived = allTasks.filter(t=>t.archived_board_id);
+  const enrich=useMemo(()=>classificationIndex(data.classification),[data.classification]);
+  const canonicalTasks=useMemo(()=>data.tasks.filter(t=>!t.merged_into&&!t.archived_board_id).map(enrich),[data.tasks,enrich]);
   const [transfer,setTransfer] = useState(null);
   const currentBoard = data.boards.find(b=>!b.closed_at);
   function openBoardForm(editing) {
@@ -122,7 +137,7 @@ export default function App() {
   const openTasks = canonicalTasks.filter(t => !['done','cancelled'].includes(t.status));
   const term=query.trim().toLowerCase();
   const [arranging,arrange]=useState(null);
-  const ordered=orderedTasks(canonicalTasks);
+  const ordered=useMemo(()=>orderedTasks(canonicalTasks),[canonicalTasks]);
   async function placeTask(task,priority,anchor_id,side='after',undo=false) {
     if(busy)return;
     const peers=ordered.filter(t=>laneFor(t)===laneFor(task) && t.priority===task.priority);
@@ -142,9 +157,13 @@ export default function App() {
       });
     }
   }
+  const labelCounts=new Map();
+  for(const task of canonicalTasks){
+    if(task.status!=='cancelled')for(const {id} of task.labels)labelCounts.set(id,(labelCounts.get(id)||0)+1);
+  }
   const candidates=prepareTasks(ordered,data).filter(t=>
     t.searchText.includes(term) &&
-    (!projectFilter || t.labels.some(l=>l.id===projectFilter)) &&
+    matchesTags(t.labels,projects,'any') &&
     matchesTags(t.labels,tagFilters,tagMatch));
   const {items,counts}=filterBoard(candidates,filters);
   const visibleTasks=sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
@@ -161,11 +180,13 @@ export default function App() {
     try {
       const {viewed_at} = await api(`/tasks/${id}/viewed`,{method:'PUT'});
       setData(prev=>({...prev,tasks:prev.tasks.map(t=>t.id===id?{...t,viewed_at}:t)}));
-      if(data.unread)await refresh();
+      await refresh();
     } catch(e) { setError(e.message); }
   }
   const waiting = data.workflows.filter(w => w.status === 'waiting_user');
   const replies = data.workflows.filter(isActiveReply);
+  const replyData=useMemo(()=>data.replyReferences?.length
+    ? {...data,tasks:data.tasks.concat(data.replyReferences)} : data,[data]);
   const [replyId,setReplyId] = useState(null);
   function showAssistant(id) {
     setSelected(null);
@@ -199,7 +220,7 @@ export default function App() {
     else if(n.mail_id && n.type==='mail.received')setSelected({kind:'mail',id:n.mail_id});
     else if(n.mail_id)selectMail({kind:'mail',id:n.mail_id});
   }
-  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['backlog','백로그',Archive,archived.length], ['mails','메일함',Inbox,data.mails.length], ['assistant','업무 어시스턴트',Sparkles,replies.length] ];
+  const nav = [ ['tasks','업무 보드',Layers3,openTasks.length], ['backlog','백로그',Archive,data.archiveCount||0], ['mails','메일함',Inbox,data.mails.length], ['assistant','업무 어시스턴트',Sparkles,replies.length] ];
   const titles = {
     mails:['메일함','받은 메일과 보낸 답장을 확인하세요.'],
     assistant:['업무 어시스턴트','원본 메일을 보면서 답변을 작성하고 초안을 검토하세요.'],
@@ -243,7 +264,7 @@ export default function App() {
       <div className={page==='tasks'?'content workspace-content board-content':'content navi-page'}>
         {page!=='tasks' && <div className="page-heading">
           <div><h1>{titles[page][0]}</h1><p>{titles[page][1]}</p></div>
-          {page!=='backlog' && <button className="primary" onClick={()=>setComposer(true)}><Plus size={17}/> 테스트 메일 추가</button>}
+          {page!=='backlog' && <button className="primary" onClick={()=>{setError('');setComposer(true);}}><Plus size={17}/> 테스트 메일 추가</button>}
         </div>}
         {error && <div className="error app-error" role="alert">{error}<button onClick={() => setError('')} aria-label="오류 닫기"><X size={16}/></button></div>}
         {page === 'tasks' && <div className={'board-layout'+(activeTask?' split':'')}><div className="board-main">
@@ -255,27 +276,22 @@ export default function App() {
               필터{extraCount>0 ? ` · ${extraCount}` : ''} {filtersOpen?'▴':'▾'}
             </button>
             <TaskSort value={sortOrder} onChange={setSortOrder}/>
-            {!!(filters.length||projectFilter||query||tagFilters.length) &&
+            {!!(filters.length||projects.length||query||tagFilters.length) &&
               <button className="quiet" onClick={()=>resetFilters()}>필터 초기화</button>}
             <button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button>
           </div>
           <BoardFilters expanded={filtersOpen} values={filters} change={setFilters} counts={counts}/>
           <div className="navi-tags">
-            <div className="project-toggles"><strong>프로젝트</strong>
-              <AddLabel kind="project" labels={data.classification.labels} act={act} busy={busy}/>
-              <button aria-pressed={!projectFilter} onClick={()=>setProjectFilter('')}>전체</button>
-              {data.classification.labels.filter(l=>l.kind==='project').map(l=>
-                <button key={l.id} aria-pressed={projectFilter===l.id} onClick={()=>setProjectFilter(projectFilter===l.id?'':l.id)}>#{l.name}</button>)}
-            </div>
-          <div className="classification-filters">
-            <TagFilter act={act} busy={busy} labels={data.classification.labels.filter(l=>l.kind==='tag')}
+            <TagFilter kind="project" act={act} busy={busy} counts={labelCounts}
+              labels={data.classification.labels.filter(l=>l.kind==='project')} selected={projects} onChange={setProjects}/>
+            <TagFilter act={act} busy={busy} counts={labelCounts} labels={data.classification.labels.filter(l=>l.kind==='tag')}
               selected={tagFilters} onChange={setTagFilters} mode={tagMatch} onModeChange={setTagMatch}/>
-          </div>
           </div>
           {!loading && !visibleTasks.length && <p className="hint" role="status">
             {filters.includes('unread') ? '현재 조건에 맞는 미확인 업무가 없습니다.' : '조건에 맞는 업무가 없습니다.'}
           </p>}
-          {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard tasks={visibleTasks}
+          {loading ? <p>업무를 불러오는 중…</p> : <TaskBoard key={currentBoard?.id} tasks={visibleTasks} searching={!!(term||filters.length||projects.length||tagFilters.length)}
+            filterKey={JSON.stringify([term,filters,projects,tagFilters,tagMatch,sortOrder])}
             canMove={task => !busy && !taskLocked(task, data.workflows)}
             ordered={sortOrder==='priority'} onPriority={placeTask}
             onArrange={task=>{setError('');arrange(task);}}
@@ -285,12 +301,12 @@ export default function App() {
           </div>
           {activeTask && <aside className="board-detail compact-board" aria-label="업무 상세 패널">{renderTaskPanel(activeTask)}</aside>}
         </div>}
-        {page==='backlog' && <Backlog boards={data.boards.filter(b=>b.closed_at)} tasks={archived} renderDetail={renderTaskPanel}/>}
+        {page==='backlog' && <Backlog boards={data.boards.filter(b=>b.closed_at)} enrich={enrich} revision={data.cursor} renderDetail={renderTaskPanel}/>}
         {page==='mails' && <Mailbox data={data} folder={folder} changeFolder={setFolder} select={selectMail}/>}
-        {page==='assistant' && <ReplyAssistant data={data} replies={replies} selectedId={replyId}
+        {page==='assistant' && <ReplyAssistant data={replyData} replies={replies} selectedId={replyId}
           select={setReplyId} openInbox={()=>{setFolder('inbox');setPage('mails');}}
           renderEditor={w=><Workflow key={w.id+':'+w.version+':'+(w.current_draft?.id||'')}
-            workflow={w} data={data} act={act} busy={busy} assistant/>}/>}
+            workflow={w} data={replyData} act={act} busy={busy} assistant/>}/>}
         <footer className="page-footer"><ShieldCheck size={14}/> {page==='mails'||page==='assistant'?'승인한 답장은 로컬 발신함에만 저장되며 외부로 발송되지 않습니다.':'Agent는 제안하고, 최종 결정은 사용자가 합니다.'}<span>O'Navi · Local MVP</span></footer>
       </div>
     </main>
@@ -348,11 +364,11 @@ export default function App() {
         }
       }}/>
     </Modal>}
-    {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}><Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
+    {composer && <Modal title="테스트 메일 추가" onClose={() => setComposer(false)}>{error&&<div role="alert" className="error">{error}</div>}<Composer busy={busy} act={act} onDone={() => setComposer(false)}/></Modal>}
     {selected?.kind === 'mail' && <Modal title="메일 원문과 분석 이력" onClose={() => setSelected(null)}>
       {error && <p role="alert">{error}</p>}
       <MailDetail onReply={()=>startReply(selected.id)} id={selected.id} act={act} busy={busy}/></Modal>}
-    {workflow && !(pending && workflow.status==='sent') && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={data} act={act} busy={busy}/></Modal>}
+    {workflow && !(pending && workflow.status==='sent') && <Modal title="질문과 답장" onClose={() => setSelected(null)}><Workflow key={workflow.id + ':' + workflow.version + ':' + (workflow.current_draft?.id || '')} workflow={workflow} data={replyData} act={act} busy={busy}/></Modal>}
     {notificationsOpen && <Modal className="notice-modal" title={`알림 · 읽지 않음 ${data.unread}`} onClose={()=>setNotificationsOpen(false)}>
       {error && <p role="alert">{error}</p>}
       <Notifications data={data} busy={busy} act={act} open={openNotice}/>
@@ -360,39 +376,6 @@ export default function App() {
   </div>;
 }
 
-function Modal({title,onClose,children,className=''}) {
-  const dialog = useRef(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const previous = document.activeElement;
-    const node = dialog.current;
-    const selector = 'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]';
-    (node.querySelector('[data-initial-focus]') || node.querySelector(selector))?.focus();
-    const onKey = e => {
-      if(e.key === 'Escape' && !e.isComposing) closeRef.current();
-      if(e.key === 'Tab') {
-        const fields = [...node.querySelectorAll(selector)];
-        const first = fields[0], last = fields[fields.length - 1];
-        if(e.shiftKey && document.activeElement === first) {e.preventDefault();last?.focus();}
-        else if(!e.shiftKey && document.activeElement === last) {e.preventDefault();first?.focus();}
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {document.removeEventListener('keydown',onKey);document.body.style.overflow=originalOverflow;previous?.focus();};
-  },[]);
-  return <div className="overlay" onClick={onClose}><section ref={dialog} className={'modal '+className} role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()}><header><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="닫기"><X/></button></header><div className="modal-body">{children}</div></section></div>;
-}
-function Composer({busy,act,onDone}) {
-  const [samples,setSamples]=useState([]);const [sample,setSample]=useState(null);
-  const [loadError,setLoadError]=useState('');
-  useEffect(()=>{api('/demo/samples').then(s=>{setSamples(s);setSample(s[0]);}).catch(e=>setLoadError(e.message));},[]);
-  const [custom,setCustom]=useState(false);
-  const submit=()=>act(async()=>{await api('/demo/ingest',{method:'POST',body:{...sample,external_mail_id:crypto.randomUUID(),received_at:new Date().toISOString()}});onDone();},'메일이 도착했습니다. 분석을 시작합니다.');
-  return <>{loadError&&<div role="alert" className="error">{loadError}</div>}<p className="subtle">시나리오를 골라 메일 수신부터 답장까지 체험해 보세요.</p><div className="sample-grid">{samples.map(s=><button className={sample?.external_mail_id===s.external_mail_id?'selected':''} key={s.external_mail_id} onClick={()=>{setSample({...s});setCustom(false);}}><Mail size={16}/>{s.subject}</button>)}</div>{sample&&<div className="form"><label>발신자<input value={sample.sender.email} onChange={e=>setSample({...sample,sender:{...sample.sender,email:e.target.value}})}/></label><label>제목<input value={sample.subject} onChange={e=>{setCustom(true);setSample({...sample,subject:e.target.value});}}/></label><label>본문<textarea rows={5} value={sample.body} onChange={e=>{setCustom(true);setSample({...sample,body:e.target.value});}}/></label><p className="hint">{custom?'목업은 줄마다 업무를 만들고 키워드로 분류합니다. 실제 AI 분석은 Agent 연결 후 가능합니다.':'한 메일에 여러 업무가 있으면 각각 카드로 생성됩니다.'}</p><button className="primary" disabled={busy} onClick={submit}><ArrowDownLeft size={16}/> 메일 수신 테스트</button></div>}</>;
-}
 function MailDetail({id,act,busy,onReply}) {
   const [mail,setMail]=useState(null),[loadError,setLoadError]=useState('');
   useEffect(()=>{let active=true;setMail(null);setLoadError('');api('/mails/'+id).then(value=>{if(active)setMail(value);}).catch(e=>{if(active)setLoadError(e.message);});return()=>{active=false;};},[id]);

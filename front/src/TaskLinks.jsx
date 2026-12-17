@@ -3,7 +3,7 @@ import {Mail, Sparkles, TextQuote, ArrowUpRight, Send} from 'lucide-react';
 import {isActiveReply} from './ReplyAssistant';
 
 export default function TaskLinks({task,data,labels,busy,select,showAssistant,startReply}) {
-  const sources=data.tasks.filter(t=>t.id===task.id || t.merged_into===task.id);
+  const sources=[task,...data.tasks.filter(t=>t.merged_into===task.id)];
   const ids=new Set(sources.map(t=>t.id));
   const related=data.workflows.filter(w=>
     (w.linked_task_ids ?? w.items?.map(i=>i.task_id) ?? []).some(id=>ids.has(id)));

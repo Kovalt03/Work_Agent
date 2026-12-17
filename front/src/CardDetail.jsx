@@ -1,5 +1,5 @@
-import React,{useState} from 'react';
-import {CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
+import React,{useEffect,useState} from 'react';
+import {Clock3,CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
 import {api} from './api';
 import {taskStatuses} from './TaskProgress';
 import Classifications,{LabelPicker} from './Classifications';
@@ -73,6 +73,8 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
         {task.priority_result.quick_win && <span className="badge">빠른 처리</span>}
       </div>
       <dl>
+        {task.created_at && <><dt><Clock3 size={16}/> 생성 일시</dt>
+          <dd><time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})}</time></dd></>}
         <dt><CalendarDays size={16}/> 마감 일시</dt>
         <dd>{task.due_at?new Date(task.due_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'마감 미정'}</dd>
       </dl>
@@ -88,6 +90,16 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
 export function Comments({task,act,busy,headingRef}) {
   const [author,setAuthor]=useState(()=>{try{return localStorage.getItem('onavi-name')||'';}catch{return '';}});
   const [content,setContent]=useState('');
+  const [comments,setComments]=useState([]);
+  const [loadError,setLoadError]=useState('');
+  useEffect(()=>{
+    if(!task.comment_count){setComments([]);return;}
+    let active=true;
+    setLoadError('');
+    api('/tasks/'+task.id+'/comments').then(result=>{if(active)setComments(result.items);})
+      .catch(e=>{if(active)setLoadError(e.message);});
+    return ()=>{active=false;};
+  },[task.id,task.comment_count]);
   async function submit(e) {
     e.preventDefault();
     if(!author.trim()||!content.trim()||busy)return;
@@ -97,8 +109,9 @@ export function Comments({task,act,busy,headingRef}) {
     }
   }
   return <section className="conversation">
-    <h3 tabIndex={-1} ref={headingRef}><MessageCircle size={17}/> 댓글 {task.comments.length}</h3>
-    {task.comments.map(c=><article key={c.id}>
+    <h3 tabIndex={-1} ref={headingRef}><MessageCircle size={17}/> 댓글 {task.comment_count||0}</h3>
+    {loadError && <p role="alert">{loadError}</p>}
+    {comments.map(c=><article key={c.id}>
       <span>{c.author[0]}</span><div><strong>{c.author}</strong>
         <time>{new Date(c.created_at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>
         <p>{c.content}</p></div>

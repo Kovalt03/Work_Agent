@@ -131,12 +131,15 @@ def apply(db, job, payload, result):
         db.execute("UPDATE mails SET status='succeeded' WHERE id=?", (mail['id'],))
         first = mail['applied_run_id'] is None
         if first:
+            from .classification import assign, propose
+            seed_labels = json.loads(job['payload']).get('seed_labels', {})
             for item in result['requests']:
                 e, p = item['extraction'], item['priority_result']
                 tid = uid()
                 db.execute('INSERT INTO tasks(id,mail_id,run_id,item_index,content,priority,due_at,needs_review,extraction,priority_result,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                            (tid, mail['id'], job['run_id'], item['item_index'], e['content'], p['priority'], e['due_at'], int(p['needs_review']), dump(e), dump(p), now(), now()))
-                from .classification import propose
+                for kind, name in seed_labels.items():
+                    assign(db, tid, kind, name)
                 propose(db, tid, e, json.loads(mail['payload']))
                 if e['due_at']:
                     notify_deadlines(db, tid)

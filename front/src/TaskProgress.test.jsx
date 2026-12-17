@@ -50,9 +50,9 @@ test('progress note is appended and preserves displayed status history',async()=
   const act=async(fn)=>{await fn();return true;};
   render(<TaskActivity task={task} act={act}/>);
   await screen.findByText('할 일 → 진행 중');
-  await user.type(screen.getByLabelText('진행 메모'),'승인 회신을 기다리는 중');
+  await user.type(screen.getByLabelText('진행 메모'),'검토 완료{Enter}{Enter}승인 회신을 기다리는 중');
   await user.click(screen.getByRole('button',{name:'메모 추가'}));
-  expect(await screen.findByText('승인 회신을 기다리는 중')).toBeTruthy();
+  expect((await screen.findByText(/승인 회신을 기다리는 중/)).textContent).toBe('검토 완료\n\n승인 회신을 기다리는 중');
   expect(screen.getByText('할 일 → 진행 중')).toBeTruthy();
   await waitFor(()=>expect(screen.getByLabelText('진행 메모').value).toBe(''));
   expect(fetch.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(1);

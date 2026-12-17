@@ -190,6 +190,22 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .reply-grid h2,.reply-inbox button[aria-pressed=false]{color:#1d324c}
 .reply-inbox button:hover{border-color:#85bfe8}
 .reply-inbox button[aria-pressed=true]{box-shadow:inset 3px 0 var(--cj)}
+.task-activity{gap:12px;padding:14px 0}
+.task-activity>h3{margin:0;color:var(--text)}
+.progress-note{display:flex;flex-direction:column;gap:7px;min-width:0;color:var(--text);font-size:14px;font-weight:600}
+.progress-note textarea{
+  width:100%;min-width:0;box-sizing:border-box;field-sizing:content;
+  min-height:134px;max-height:max(240px,50dvh);resize:vertical;
+  padding:10px 12px;border:1px solid var(--control-line);
+  font:inherit;font-weight:400;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.progress-note textarea::placeholder{color:var(--muted)}
+.task-activity>.secondary{align-self:flex-end}
+.activity-timeline li:not(:last-child)::before{border-color:var(--line)}
+.activity-marker.note{background:#edf6ff;color:var(--cj)}
+.activity-timeline strong{font-size:13px;color:var(--text)}
+.activity-timeline time{font-size:12px;color:var(--muted)}
+.activity-timeline p{font-size:14px;line-height:1.65;color:var(--text)}
 .activity-marker,.reply-state.draft_ready,.detail-badges .badge{background:#e5f2ff;color:#15588c}
 .detail-badges .badge{font-weight:600}
 .task-detail-sections .secondary,.modal-body .secondary,.reply-grid .secondary{border-color:#d6e0eb}
@@ -518,3 +534,60 @@ nav .count-badge{margin-left:auto}
   .notice-cards{margin-left:38px}
   .notice-copy time{font-size:10px}
 }
+
+/* Board classification shortcuts and searchable catalog */
+.label-bar,.label-shortcuts,.label-bar .board-tag-tools,.label-results>div,.label-choice{display:flex;align-items:center;gap:7px}
+.label-bar{grid-column:1/-1;width:100%;min-width:0;flex-wrap:wrap}
+.label-bar>strong{min-width:60px}
+.label-bar .board-tag-tools{margin-left:auto}
+.label-shortcuts{flex-wrap:wrap;max-width:100%;min-width:0;flex:1 1 320px;padding:3px}
+@media(max-width:780px){.label-shortcuts{max-height:110px;overflow:auto}}
+.label-shortcuts:empty{display:none}
+.label-shortcuts button,.label-more{display:flex;gap:4px;align-items:center;background:white;padding:6px 9px;border:1px solid var(--control-line);border-radius:8px;color:#334863;font-size:12px;overflow-wrap:anywhere;text-align:left}
+.label-shortcuts button svg{flex:none}
+.label-shortcuts button[aria-pressed=true]{background:var(--cj);border-color:var(--cj);color:white}
+.label-more{color:#0065a5;background:#f1f8ff}
+.label-modal{width:480px}
+.label-modal .modal-body{display:flex;flex-direction:column;gap:12px;min-height:0}
+.label-modal .search,.label-modal .search input{width:100%}
+.label-modal .search input:focus{outline:none}
+.label-modal .tabs{background:#eef4fb;border:1px solid var(--line)}
+.label-modal .tabs{align-self:flex-start}
+.label-results{height:min(40dvh,380px);min-height:56px;overflow:auto;overscroll-behavior:contain}
+.label-results>div{border-bottom:1px solid var(--line);padding:3px 0}
+.label-results .icon-button[aria-pressed=true]{color:#b96c00}
+.label-choice{min-width:0;flex:1;border:0;border-radius:8px;padding:10px;font-size:14px;color:var(--text);background:white;overflow-wrap:anywhere;text-align:left}
+.label-choice small{margin-left:auto;white-space:nowrap}
+.label-choice svg{flex:none}
+.label-choice[aria-pressed=true],.label-choice:hover,.label-more:hover{background:#e4f2ff;color:#005c9c}
+
+/* Each column owns its scroll area. The lane heading stays outside it. */
+.lane-list{max-height:clamp(310px,55dvh,800px);overflow:auto;scrollbar-width:thin;padding:3px;min-width:0;overflow-anchor:none}
+.lane-group{width:100%;display:flex;align-items:center;gap:6px;padding:5px 2px;margin-bottom:6px;background:none;border:0;color:#324964;font-size:12px;font-weight:600}
+.lane-group small{margin-left:auto;color:#506785;font-size:12px}
+.lane-group:hover:not(:disabled){color:var(--cj)}
+.lane-group:disabled{opacity:1;cursor:default}
+.lane-group:disabled>svg{visibility:hidden}
+.lane-list .orbit-card{margin-bottom:12px}
+@media(max-width:780px){.lane-list{max-height:62dvh}}
+.sample-composer>.tabs{margin-bottom:18px;background:#eef4fb;border-color:var(--line);width:fit-content}
+.sample-composer .tabs button.selected{background:white;color:#005c9c}
+.sample-composer .seed-counts button{transition:none}
+.sample-composer .sample-grid{max-height:23dvh;overflow:auto;scrollbar-width:thin}
+.sample-composer .sample-grid button{flex:1 1 235px;overflow-wrap:anywhere}
+.sample-composer .sample-grid svg{flex:none}
+.seed-counts{display:flex;gap:7px;flex-wrap:wrap}
+.seed-counts button{flex:1;padding:9px 10px;border:1px solid var(--control-line);border-radius:8px;background:#fff;color:var(--text);font-size:13px;white-space:nowrap}
+.seed-counts button[aria-pressed=true]{background:var(--cj);color:#fff;border-color:var(--cj)}
+.sample-composer .board-transition p{font-size:13px;line-height:1.65;color:#365776;margin:6px 0 0}
+
+/* Deadline range and card creation date */
+.deadline-picker,.deadline-picker label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.deadline-picker{color:#405977;font-weight:600}
+.deadline-picker input{border:1px solid var(--control-line);border-radius:8px;color:var(--text);font:inherit;background:white;padding:7px 8px;min-width:0}
+.deadline-picker[data-active=true] input{border-color:var(--cj);color:#005c9c}
+.filter-drawer .deadline-hint{flex-basis:100%;padding-left:73px;font-size:12px}
+.card-created{color:#60738a;font-weight:400;font-size:11px;white-space:nowrap;margin-right:auto}
+.card-order .card-created{margin-left:4px}
+.card-order .order-steps{margin-left:auto}
+@media(max-width:600px){.filter-drawer .deadline-hint{padding-left:0}}

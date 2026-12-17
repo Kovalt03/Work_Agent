@@ -1,3 +1,4 @@
+import LaneList from './LaneList';
 import React,{useEffect,useState} from 'react';
 import {CalendarDays,CalendarClock,Folder,Hash,Plus,MessageCircle,Mail,GripVertical,ChevronUp,ChevronDown} from 'lucide-react';
 import {taskStatuses} from './TaskProgress';
@@ -6,6 +7,14 @@ export default function TaskBoard({active,...props}) {
 }
 
 const lanes = ['todo','in_progress','done'].map(id=>[id,taskStatuses[id]]);
+
+const creationDate=new Intl.DateTimeFormat('ko-KR',{month:'short',day:'numeric'});
+function Created({value}){
+  if(!value)return null;
+  const date=new Date(value);
+  const label=date.getFullYear()===new Date().getFullYear()?creationDate.format(date):date.toLocaleDateString('ko-KR');
+  return <time className="card-created" dateTime={value} title={'생성 일시 · '+date.toLocaleString('ko-KR')}>생성 {label}</time>;
+}
 
 function Deadline({task}) {
   const {overdue,today,imminent}=task.flags||{};
@@ -22,7 +31,7 @@ export function laneFor(task) {
   return task.status === 'waiting' ? 'in_progress' : task.status;
 }
 
-export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, onMove, onPriority, onArrange, ordered=true, add}) {
+export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, onMove, onPriority, onArrange, ordered=true, add, searching=false, filterKey}) {
   const [dragged, setDragged] = useState(null);
   const [target, setTarget] = useState(null);
   const excluded = tasks.filter(task => task.status === 'cancelled');
@@ -33,16 +42,22 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
 
   useEffect(()=>{
     if(!dragged)return;
-    let speed=0,frame;
+    let speed=0,frame,list;
     function track(event) {
       const y=event.clientY;
-      speed=y<72 ? -Math.ceil((72-y)/5) : y>window.innerHeight-72 ? Math.ceil((y-window.innerHeight+72)/5) : 0;
+      list=event.target.closest?.('.orbit-lane')?.querySelector('.lane-list');
+      const rect=list?.getBoundingClientRect();
+      if(!rect || list.scrollHeight<=list.clientHeight)list=null;
+      const top=list?Math.max(0,rect.top):0;
+      const bottom=list?Math.min(window.innerHeight,rect.bottom):window.innerHeight;
+      speed=y<top+50?-Math.min(18,Math.ceil((top+50-y)/4)):
+        y>bottom-50?Math.min(18,Math.ceil((y-bottom+50)/4)):0;
     }
     function scroll(){
-      if(speed)window.scrollBy(0,speed);
+      if(speed)(list||window).scrollBy(0,speed);
       frame=requestAnimationFrame(scroll);
     }
-    function stop(){speed=0;}
+    function stop(){speed=0;list=null;}
     document.addEventListener('dragover',track,true);
     window.addEventListener('blur',stop);
     frame=requestAnimationFrame(scroll);
@@ -91,6 +106,7 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
       if(canStep && neighbor?.priority===task.priority)onPriority(task,task.priority,neighbor.id,side);
     }
     const movable = canMove(task);
+    const comments=task.comment_count??task.comments?.length;
     return <article {...priorityTarget(laneFor(task),task.priority,task)} key={task.id} className="orbit-card" draggable={movable}
       data-imminent={task.flags?.imminent} data-active={activeId === task.id} data-dragging={dragged?.id === task.id}
       onDragStart={event => {
@@ -104,6 +120,7 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
           onChange={event=>onPriority(task,event.target.value,undefined,'before')}>
           {['P0','P1','P2','P3'].map(p=><option key={p} value={p}>{p}</option>)}
         </select>
+        <Created value={task.created_at}/>
         <div className="order-steps">
           {ordered && <button disabled={!canStep || previous?.priority!==task.priority}
             aria-label={task.content+' 한 칸 위로'} title="같은 구간에서 한 칸 위로"
@@ -120,7 +137,7 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
       <button className="orbit-open" aria-label={`${task.priority} ${task.content} ${taskStatuses[task.status]}${task.viewed_at===null?" 미확인":""}`} onClick={() => onOpen(task.id)}>
         <span className="orbit-meta">
           {task.viewed_at===null && <span className="new-task">NEW</span>}
-          {!controls && <span className={'priority '+task.priority}>{task.priority}</span>}
+          {!controls && <><span className={'priority '+task.priority}>{task.priority}</span><Created value={task.created_at}/></>}
           {task.status === 'waiting' && <span className="badge amber">회신 대기</span>}
           {task.flags?.imminent && <span className="deadline-alert">마감 임박 · {Math.ceil((Date.parse(task.due_at)-Date.now())/60000)}분 남음</span>}
           {task.flags?.reply && <span className="reply-flag">답장 필요</span>}
@@ -133,8 +150,8 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
       <footer>
         <Deadline task={task}/>
         <div className="card-links">
-          {!!task.comments?.length && <button type="button" aria-label={task.content+' 댓글 '+task.comments.length+'개 보기'}
-            title="댓글 보기" onClick={()=>onComments(task.id)}><MessageCircle size={15}/>{task.comments.length}</button>}
+          {!!comments && <button type="button" aria-label={task.content+' 댓글 '+comments+'개 보기'}
+            title="댓글 보기" onClick={()=>onComments(task.id)}><MessageCircle size={15}/>{comments}</button>}
           {task.mail_id && <button type="button" aria-label={task.content+' 원본 메일 보기'} title="원본 메일 보기"
             onClick={()=>onMail(task.mail_id)}><Mail size={15}/></button>}
         </div>
@@ -176,12 +193,13 @@ export function Kanban({tasks, activeId, onOpen, onMail, onComments, canMove, on
               {...priorityTarget(status, priority)}>{priority}</span>)}
         </div>}
         </div>
-        {items.map(card)}
+        {!!items.length && <LaneList items={items} status={status} card={card} ordered={ordered}
+          searching={searching} filterKey={filterKey} dragId={dragged?.id}/>}
         {!items.length && <p>여기로 업무 이동</p>}
       </section>;
     })}
     {!!excluded.length && <section className="orbit-excluded">
-      <h3>제외 · {excluded.length}</h3>{excluded.map(card)}
+      <h3>제외 · {excluded.length}</h3><LaneList items={excluded} status="cancelled" card={card} filterKey={filterKey}/>
     </section>}
   </div>;
 }

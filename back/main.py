@@ -4,10 +4,10 @@ import secrets
 import sqlite3
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Query, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from . import config, service, push, classification
+from . import config, service, push, classification, board_feed, demo
 from .db import connection, dump, enqueue, history, initialize, now, uid
 from .models import BoardPosition, NewCard, CardComment, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
@@ -83,7 +83,12 @@ def demo_ingest(mail: Mail):
 
 @app.get('/api/demo/samples')
 def samples():
-    return json.loads((config.ROOT / 'server' / 'fixtures' / 'mails.json').read_text())
+    return demo.samples()
+
+
+@app.post('/api/demo/seed', status_code=202)
+def seed_mails(count: int = Query(ge=1, le=500), idempotency_key: str = Header()):
+    return demo.seed(count, idempotency_key)
 
 
 @app.get('/api/mails')
@@ -154,6 +159,30 @@ def add_comment(tid: str, body: CardComment):
         comment = dict(id=uid(),task_id=tid,author=body.author.strip(),content=body.content.strip(),created_at=now())
         db.execute('INSERT INTO task_comments VALUES(:id,:task_id,:author,:content,:created_at)',comment)
         return comment
+
+
+@app.get('/api/versions')
+def versions():
+    return board_feed.versions()
+
+
+@app.get('/api/board-feed')
+def current_cards(since: int | None = None):
+    return board_feed.active(since)
+
+
+@app.get('/api/backlog')
+def archive_cards(q: str = '', board_id: int | None = None, order: str = 'recent',
+                  limit: int = Query(50, ge=1), offset: int = Query(0, ge=0)):
+    return board_feed.archive(q, board_id, order, limit, offset)
+
+
+@app.get('/api/tasks/{tid}/comments')
+def comments(tid: str):
+    with connection() as db:
+        service.row(db, 'tasks', tid)
+        return {'items': [dict(c) for c in db.execute(
+            'SELECT * FROM task_comments WHERE task_id=? ORDER BY created_at', (tid,))]}
 
 
 @app.get('/api/tasks')
@@ -322,7 +351,8 @@ def start_reply(mid: str):
 @app.get('/api/reply-workflows')
 def workflows():
     with connection() as db:
-        return {'items': [service.workflow_data(db, w) for w in db.execute('SELECT * FROM workflows ORDER BY created_at DESC').fetchall()]}
+        return {'items': [service.workflow_data(db, w) for w in db.execute('SELECT * FROM workflows ORDER BY created_at DESC').fetchall()],
+                'archived_cards': board_feed.reply_references(db)}
 
 
 @app.get('/api/reply-workflows/{wid}')

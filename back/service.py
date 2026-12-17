@@ -50,22 +50,29 @@ def workflow_data(db, wf):
 
 
 def ingest(mail):
+    with connection(True) as db:
+        return ingest_in_transaction(db, mail)
+
+
+def ingest_in_transaction(db, mail, seed_labels=None):
     payload = mail.model_dump(mode='json')
     hash_value = digest(payload)
-    with connection(True) as db:
-        existing = db.execute('SELECT * FROM mails WHERE source=? AND external_mail_id=?',
-                              (payload['source'], payload['external_mail_id'])).fetchone()
-        if existing:
-            if existing['payload_hash'] != hash_value:
-                fail(409, 'MAIL_ID_CONFLICT', '같은 외부 ID의 메일 내용이 다릅니다.')
-            job = db.execute("SELECT id FROM jobs WHERE kind='analyze' AND entity_id=? ORDER BY created_at LIMIT 1", (existing['id'],)).fetchone()
-            return {'mail_id': existing['id'], 'job_id': job['id'], 'duplicate': True}, 200
-        mid = uid()
-        db.execute('INSERT INTO mails(id,source,external_mail_id,payload,payload_hash,created_at) VALUES(?,?,?,?,?,?)',
-                   (mid, payload['source'], payload['external_mail_id'], dump(payload), hash_value, now()))
-        jid = enqueue(db, 'analyze', mid, {'reference_time': now()})
-        notify(db, 'mail.received', mid, f'mail:{mid}', subject=payload['subject'])
-        return {'mail_id': mid, 'job_id': jid, 'analysis_status': 'queued', 'duplicate': False}, 202
+    existing = db.execute('SELECT * FROM mails WHERE source=? AND external_mail_id=?',
+                          (payload['source'], payload['external_mail_id'])).fetchone()
+    if existing:
+        if existing['payload_hash'] != hash_value:
+            fail(409, 'MAIL_ID_CONFLICT', '같은 외부 ID의 메일 내용이 다릅니다.')
+        job = db.execute("SELECT id FROM jobs WHERE kind='analyze' AND entity_id=? ORDER BY created_at LIMIT 1", (existing['id'],)).fetchone()
+        return {'mail_id': existing['id'], 'job_id': job['id'], 'duplicate': True}, 200
+    mid = uid()
+    db.execute('INSERT INTO mails(id,source,external_mail_id,payload,payload_hash,created_at) VALUES(?,?,?,?,?,?)',
+               (mid, payload['source'], payload['external_mail_id'], dump(payload), hash_value, now()))
+    job = {'reference_time': now()}
+    if seed_labels:
+        job['seed_labels'] = seed_labels
+    jid = enqueue(db, 'analyze', mid, job)
+    notify(db, 'mail.received', mid, f'mail:{mid}', subject=payload['subject'])
+    return {'mail_id': mid, 'job_id': jid, 'analysis_status': 'queued', 'duplicate': False}, 202
 
 
 def check_version(actual, expected):

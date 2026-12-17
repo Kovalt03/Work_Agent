@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { cleanup, render, screen, within, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
 
@@ -29,7 +29,16 @@ beforeEach(() => {
     const body=options.body?JSON.parse(options.body):null;
     requests.push({path,method:options.method||'GET',body});
     let data;
-    if(path==='/tasks')data={items:boardTasks,boards};
+    if(path==='/versions')data=Object.fromEntries(['board','mails','workflows','deliveries','notifications','classification'].map(key=>[key,requests.length]));
+    else if(path.startsWith('/board-feed'))data={items:boardTasks.filter(t=>!t.archived_board_id),boards,archive_count:boardTasks.filter(t=>t.archived_board_id).length};
+    else if(path.startsWith('/backlog?')){
+      const params=new URLSearchParams(path.split('?')[1]);
+      const items=boardTasks.filter(t=>t.archived_board_id && (t.content+' '+t.description).includes(params.get('q')))
+        .sort((a,b)=>(Date.parse(b.completed_at)-Date.parse(a.completed_at))*(params.get('order')==='old'?-1:1));
+      data={items,counts:{1:items.length}};
+    }
+    else if(path==='/demo/samples')data=[];
+    else if(path.startsWith('/demo/seed?'))data={queued:30};
     else if(path==='/tasks/t1/viewed'){
       data={viewed_at:'2026-12-01'};
       boardTasks=boardTasks.map(t=>t.id==='t1'?{...t,...data}:t);
@@ -182,7 +191,7 @@ test('new board keeps open tasks and backlog searches completed tasks by previou
   expect(screen.queryByText('지난달 결산')).toBeNull();
   await user.clear(search);
   await user.type(search,'결산');
-  expect(screen.getByText('지난달 결산')).toBeTruthy();
+  expect(await screen.findByText('지난달 결산')).toBeTruthy();
   expect(requests.find(r=>r.path==='/boards').body).toEqual({name:'이번 달',description:'',current_id:1,start_date:'2026-02-01',end_date:'2026-02-28'});
 });
 
@@ -208,7 +217,7 @@ test('archived task waits for confirmation and opens on active board despite pre
   await user.click(await screen.findByRole('button',{name:/^필터 /}));
   await user.click(screen.getByRole('button',{name:'완료'}));
   await user.click(screen.getByRole('button',{name:/백로그/}));
-  await user.click(screen.getByText(task.content));
+  await user.click(await screen.findByText(task.content));
   await user.selectOptions(screen.getByLabelText('처리 상태'),'todo');
   const dialog=within(screen.getByRole('dialog'));
   expect(dialog.getByText('현재 주간')).toBeTruthy();
@@ -334,14 +343,17 @@ test('backlog sorts completed work and keeps the search when closing detail',asy
   await user.click(await screen.findByRole('button',{name:/백로그/}));
   const list=within(screen.getByRole('region',{name:'완료 업무'}));
   const first=()=>list.getAllByRole('button')[0].textContent;
+  await list.findByText('보고서');
   expect(first()).toContain('보고서');
   await user.selectOptions(list.getByLabelText('완료 업무 정렬'),'old');
+  await list.findByText('가이드');
   expect(first()).toContain('가이드');
   await user.type(list.getByLabelText('백로그 검색'),'자료');
-  await user.click(list.getByText('가이드'));
+  await user.click(await list.findByText('가이드'));
   await user.click(screen.getByLabelText('상세 닫기'));
   expect(screen.queryByLabelText('백로그 업무 상세')).toBeNull();
   expect(list.getByLabelText('백로그 검색').value).toBe('자료');
+  await list.findByText('가이드');
   expect(first()).toContain('가이드');
 });
 
@@ -393,4 +405,43 @@ test('urgent filter opens the due task and leaves new mail unread',async()=>{
   await waitFor(()=>expect(screen.queryByLabelText('미확인 업무 1건')).toBeNull());
   expect(screen.getByLabelText('새 메일 1건')).toBeTruthy();
   expect(screen.getByLabelText('읽지 않은 알림 1건')).toBeTruthy();
+});
+
+test('batch seeding validates the amount and only submits after explicit selection',async()=>{
+  const user=userEvent.setup();render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/메일함/}));
+  await user.click(screen.getByRole('button',{name:'테스트 메일 추가'}));
+  await user.click(screen.getByText('여러 건 추가'));
+  const amount=screen.getByRole('spinbutton');
+  await user.clear(amount);
+  await user.type(amount,'501');
+  expect(screen.getByRole('button',{name:'메일 추가'}).disabled).toBe(true);
+  await user.click(screen.getByText('30건'));
+  expect(requests.some(r=>r.path.startsWith('/demo/seed'))).toBe(false);
+  await user.click(screen.getByText('메일 30건 추가'));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(requests.filter(r=>r.path==='/demo/seed?count=30'&&r.method==='POST')).toHaveLength(1);
+});
+
+test('date picker replaces a period, keeps overdue cards, and clears from the collapsed drawer',async()=>{
+  const created_at='2025-04-01T13:45:00Z';
+  boardTasks=[{...task,created_at,due_at:'2025-05-01T12:00:00Z'},
+    {...task,id:'later',content:'나중에 할 일',due_at:new Date(2030,1,2,15).toISOString()},
+    {...task,id:'none',content:'날짜 미정 업무'}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  const drawer=within(screen.getByRole('region',{name:'업무 필터'}));
+  await user.click(drawer.getByText('7일 이내'));
+  expect(screen.getByText(task.content)).toBeTruthy();
+  expect(screen.getByText(/^생성 /).dateTime).toBe(created_at);
+  expect(screen.queryByText('날짜 미정 업무')).toBeNull();
+  fireEvent.change(drawer.getByLabelText('마감 기준일'),{target:{value:'2030-02-02'}});
+  expect(drawer.getByText('7일 이내').getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByText('나중에 할 일')).toBeTruthy();
+  fireEvent.change(drawer.getByLabelText('마감 기준 시각'),{target:{value:'14:59'}});
+  expect(screen.queryByText('나중에 할 일')).toBeNull();
+  await user.click(screen.getByRole('button',{name:/^필터 · 1/}));
+  await user.click(screen.getByRole('button',{name:'2030-02-02 14:59까지 필터 해제'}));
+  expect(screen.getByText('날짜 미정 업무')).toBeTruthy();
 });

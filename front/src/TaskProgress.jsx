@@ -105,7 +105,10 @@ export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
     <h3>진행 기록</h3>
     <div className="task-dates"><div><span>처음 시작</span><strong>{task.started_at ? dateLabel(task.started_at) : '시작 기록 없음'}</strong></div><div><span>현재 완료 시각</span><strong>{task.completed_at ? dateLabel(task.completed_at) : '미완료'}</strong></div></div>
     <p className="hint">완료 후 다시 진행하면 이전 완료 기록은 이력에 남습니다.</p>
-    <label>진행 메모<textarea rows={3} maxLength={5000} value={note} onChange={e => setNote(e.target.value)} placeholder="처리한 내용, 막힌 부분, 상대방 회신을 기다리는 이유를 남겨보세요."/></label>
+    <label className="progress-note">진행 메모
+      <textarea rows={5} wrap="soft" maxLength={5000} value={note} onChange={e=>setNote(e.target.value)}
+        placeholder="처리한 내용이나 다음에 할 일을 입력하세요."/>
+    </label>
     <button className="secondary" disabled={busy || !note.trim()} onClick={addNote}><MessageSquareText size={15}/> 메모 추가</button>
     {error && <div role="alert" className="error">{error}</div>}
     {loading ? <p className="subtle">진행 기록을 불러오는 중…</p> : <ol className="activity-timeline">{entries.map(entry => <li key={entry.id}>

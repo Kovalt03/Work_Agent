@@ -38,10 +38,16 @@ export function ReplyAssistant({data, replies, selectedId, select, renderEditor,
     if (selected && status && selected.status!==status) setStatus('');
   },[selected?.id,selected?.status,status,selectedId,select]);
   const mail = mails.get(selected?.mail_id);
-  const tasks = data.tasks.filter(t=>t.mail_id===mail?.id && !t.merged_into);
+  const byMail=new Map();
+  for(const t of data.tasks){
+    if(t.merged_into||!t.mail_id)continue;
+    if(!byMail.has(t.mail_id))byMail.set(t.mail_id,[]);
+    byMail.get(t.mail_id).push(t);
+  }
+  const tasks=byMail.get(mail?.id)||[];
   const list = results.map(w=>{
     const m=mails.get(w.mail_id);
-    const related = data.tasks.filter(t=>t.mail_id===w.mail_id && !t.merged_into);
+    const related=byMail.get(w.mail_id)||[];
     const priority = related.map(t=>t.priority).sort()[0];
     const missing = w.questions.filter(q=>q.required && !w.answers[q.question_id]?.value).length;
     return <button key={w.id} aria-pressed={selected===w} onClick={()=>select(w.id)}>

@@ -1,5 +1,6 @@
+import {api} from './api';
 import SearchField from './SearchField';
-import React, {useState} from 'react';
+import React, {useEffect,useState} from 'react';
 import {Plus, Pencil, CalendarDays, ArrowRight, Info, CheckCircle2, Layers3, Archive, ChevronRight, MessageCircle, ArrowUpDown} from 'lucide-react';
 
 export function period(board) {
@@ -110,7 +111,7 @@ function archiveDate(value) {
   return value ? new Date(value).toLocaleDateString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit'}) : '—';
 }
 
-export function Backlog({boards,tasks,renderDetail}) {
+export function Backlog({boards,enrich,revision,renderDetail}) {
   const [boardId,choose]=useState(null);
   const [taskId,open]=useState(null);
   const [search,setSearch]=useState('');
@@ -118,18 +119,38 @@ export function Backlog({boards,tasks,renderDetail}) {
   const board=boards.find(b=>b.id===boardId);
   const names=new Map(boards.map(b=>[b.id,b.name]));
   const needle=search.trim().toLowerCase();
-  const counts=new Map();
-  const matches=tasks.filter(t=>{
-    const hit=[t.content,t.description,names.get(t.archived_board_id),...t.labels.map(l=>l.name)]
-      .some(text=>text?.toLowerCase().includes(needle));
-    if(hit)counts.set(t.archived_board_id,(counts.get(t.archived_board_id)||0)+1);
-    return hit;
-  });
-  const rows=matches.filter(t=>!board || t.archived_board_id===board.id).sort((a,b)=>{
-    if(order==='title')return a.content.localeCompare(b.content,'ko');
-    const delta=(Date.parse(b.completed_at)||0)-(Date.parse(a.completed_at)||0);
-    return order==='recent'?delta:-delta;
-  });
+  const [more,setMore]=useState(false);
+  const [result,setResult]=useState(null);
+  const [error,setError]=useState('');
+  const params=new URLSearchParams({q:needle,order});
+  if(board)params.set('board_id',board.id);
+  const path='/backlog?'+params;
+  const shown=result?.path===path?result.items.length:0;
+  useEffect(()=>{
+    let active=true;
+    setError('');
+    // Refresh loaded rows after edits, but append only the next 50 on demand.
+    const load=()=>api(path+'&limit='+Math.max(50,shown)).then(value=>{
+      if(active)setResult({...value,path});
+    }).catch(e=>{if(active)setError(e.message);});
+    const timer=needle?setTimeout(load,180):null;
+    if(!needle)load();
+    return ()=>{active=false;clearTimeout(timer);};
+  },[path,revision,enrich,needle]);
+  async function loadMore(){
+    if(more)return;
+    setMore(true);
+    try{
+      const next=await api(path+'&offset='+shown);
+      setResult(old=>old===result?{...next,path,items:[...old.items,...next.items]}:old);
+    }catch(e){setError(e.message);}
+    finally{setMore(false);}
+  }
+  const counts=result?.counts||{};
+  const total=Object.values(counts).reduce((n,c)=>n+c,0);
+  const count=board?counts[board.id]||0:total;
+  const loading=path!==result?.path;
+  const rows=loading?[]:result.items.map(enrich);
   const selected=rows.find(t=>t.id===taskId);
   const empty=!boards.length?'아직 종료된 보드가 없습니다':needle?'검색 결과가 없습니다':'완료된 업무가 없습니다';
   return <div className={'archive-layout'+(selected?' inspecting':'')}>
@@ -142,26 +163,26 @@ export function Backlog({boards,tasks,renderDetail}) {
             <span>{b.name}
               {b.id && <small>{b.start_date?period(b):archiveDate(b.closed_at)+' 종료'}</small>}
             </span>
-            <b>{b.id?(counts.get(b.id)||0):matches.length}</b>
+            <b>{b.id?(counts[b.id]||0):total}</b>
           </button>)}
       </div>
     </section>
     <section className="archive-main" aria-label="완료 업무">
       <div className="archive-heading">
-        <h2>{board?.name||'전체 보드'} <b>완료 {rows.length}건</b></h2>
+        <h2>{board?.name||'전체 보드'} <b>완료 {count}건</b></h2>
         {board && <p>{archiveDate(board.closed_at)} 종료{board.description && ' · '+board.description}</p>}
         <div className="archive-tools">
           <SearchField label="백로그 검색" placeholder="제목, 내용, 보드, 태그 검색" value={search}
             onChange={value=>{setSearch(value);open(null);}}/>
           <label className="archive-sort"><ArrowUpDown size={15}/>
-            <select aria-label="완료 업무 정렬" value={order} onChange={e=>sort(e.target.value)}>
+            <select aria-label="완료 업무 정렬" value={order} onChange={e=>{sort(e.target.value);}}>
               <option value="recent">최근 완료순</option><option value="old">오래된 순</option>
               <option value="title">제목순</option>
             </select>
           </label>
         </div>
       </div>
-      {!rows.length ? <div className="empty">
+      {error?<p role="alert">{error}</p>:loading?<p className="hint">완료 업무를 불러오는 중…</p>:!rows.length ? <div className="empty">
         <Archive size={34}/><h3>{empty}</h3>
         <p>{!boards.length?'새 보드를 만들면 이전 보드의 완료 업무가 여기에 모입니다.':
           needle?'다른 검색어를 입력하거나 보드를 변경해 보세요.':'다른 보드를 선택해 보세요.'}</p>
@@ -174,14 +195,17 @@ export function Backlog({boards,tasks,renderDetail}) {
           <span className="archive-title"><strong>{t.content}</strong>
             <span className="archive-meta">
               {!board && <span>{names.get(t.archived_board_id)}</span>}
+              {t.created_at && <span title={new Date(t.created_at).toLocaleString('ko-KR')}>생성 {archiveDate(t.created_at)}</span>}
               {t.labels.map(l=><span className={'classification-chip '+l.kind} key={l.id}>#{l.name}</span>)}
-              {!!t.comments.length && <span><MessageCircle size={13}/> {t.comments.length}</span>}
+              {!!t.comment_count && <span><MessageCircle size={13}/> {t.comment_count}</span>}
             </span>
           </span>
           <span className={'priority '+t.priority}>{t.priority}</span>
           <time dateTime={t.completed_at||undefined}>{archiveDate(t.completed_at)}</time>
           <ChevronRight size={16}/>
         </button>)}
+        {rows.length<count && <button className="secondary" disabled={more} onClick={loadMore}>
+          더 보기 · {rows.length} / {count}</button>}
       </>}
     </section>
     {selected && <aside key={selected.id} className="archive-detail board-detail compact-board" aria-label="백로그 업무 상세">

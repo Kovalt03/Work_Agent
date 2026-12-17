@@ -300,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==13
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==14
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -485,3 +485,53 @@ def test_board_position_move_across_levels_and_persistence(client):
     assert changed['board_position'] is None
     client.post('/api/boards',json=dict(current_id=1,name='다음'))
     assert place(other,None,'after').status_code==409
+
+
+def test_board_delta_archive_search_and_lazy_comments(client):
+    def snapshot(since=None):
+        return client.get('/api/board-feed', params={} if since is None else {'since': since}).json()
+    initial = snapshot()
+    first = client.post('/api/tasks', json={'content':'정기 점검','status':'done',
+        'classifications':[{'kind':'project','name':'Beta'}]}).json()
+    client.post('/api/tasks', json={'content':'다음 회의'})
+    both = snapshot(initial['revision'])
+    assert both['delta'] and len(both['items']) == 2
+    assert snapshot(both['revision'])['items'] == []
+    path = '/api/tasks/'+first['id']+'/comments'
+    before = client.get('/api/versions').json()
+    client.post(path,json={'author':'담당자','content':'검토 중'})
+    after = client.get('/api/versions').json()
+    assert [k for k in before if before[k]!=after[k]] == ['board']
+    update = snapshot(both['revision'])
+    assert len(update['items']) == 1 and update['items'][0]['comment_count'] == 1
+    assert '검토 중' not in str(update)
+    assert client.get(path).json()['items'][0]['content']=='검토 중'
+    client.post('/api/boards',json={'name':'다음 보드','current_id':1})
+    delta = snapshot(update['revision'])
+    assert delta['removed']==[first['id']] and delta['archive_count']==1
+    assert len(snapshot()['items'])==1
+    archived = client.get('/api/backlog?q=beta&board_id=1').json()
+    assert archived['counts']=={'1':1} and archived['items'][0]['comment_count']==1
+    assert client.get('/api/backlog?q=missing').json()['items']==[]
+    client.patch('/api/tasks/'+first['id'],json={'status':'todo','expected_version':first['version'],'target_board_id':2})
+    assert snapshot(delta['revision'])['items'][0]['id']==first['id']
+
+
+def test_demo_batches_are_repeatable_and_label_only_seeded_cards(client):
+    assert len(client.get('/api/demo/samples').json()) == 25
+    def batch(count, key):
+        return client.post('/api/demo/seed', params={'count':count},headers={'Idempotency-Key':key})
+    assert batch(501,'invalid').status_code==422
+    assert batch(0,'invalid').status_code==422
+    result=batch(3,'one')
+    assert result.status_code==202 and result.json()=={'first':1,'last':3,'queued':3}
+    assert batch(3,'one').json()==result.json()
+    assert batch(4,'one').status_code==409
+    assert batch(1,'two').json()['first']==4
+    assert len(client.get('/api/mails').json()['items'])==4
+    drain()
+    cards=client.get('/api/board-feed').json()['items']
+    assert len(cards)==5 and {c['priority'] for c in cards}=={'P0','P1','P2','P3'}
+    catalog=client.get('/api/classifications').json()
+    assert len(catalog['assignments'])==10
+    assert {l['kind'] for l in catalog['labels']}=={'project','tag'}
