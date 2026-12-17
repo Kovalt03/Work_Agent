@@ -4,10 +4,11 @@ import Modal from './Modal';
 import SearchField from './SearchField';
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { BoardHeader, BoardForm, Backlog, period } from "./Boards";
-import { Archive, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Archive, ArrowRight, Bell, Check, CheckCheck, ChevronRight, CircleHelp, Clock3, Inbox, Layers3, LoaderCircle, Mail, MessageSquareText, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api, key } from './api';
 import './style.css';
-import {CardDetail,CardForm,Comments} from './CardDetail';
+import Comments,{displayName} from './Comments';
+import {CardDetail,CardForm} from './CardDetail';
 import './onavi.css';
 import CalendarBoards,{useCalendarArchive} from './CalendarBoards';
 import TaskCalendar,{BoardView} from "./TaskCalendar";
@@ -35,12 +36,14 @@ function taskLocked(task, workflows) {
 export default function App() {
   const [newCard,setNewCard]=useState(null);
   const [calendar,setCalendar]=useState(false);
+  const [calendarField,setCalendarField]=useState('due_at');
   const [month,setMonth]=useState(()=>new Date());
   function addCard(status,date){
     const due=date?new Date(date.getFullYear(),date.getMonth(),date.getDate(),18):null;
     setNewCard({status,due_at:due?.toISOString()});
   }
   const [boardDraft,setBoardDraft]=useState(null);
+  const [author,setAuthor]=useState(displayName);
   const commentsHeading = useRef(null);
   const [boardTaskId, setBoardTaskId] = useState(null);
   const [folder,setFolder] = useState('inbox');
@@ -57,13 +60,14 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [filters,setFilters]=useState([]);
   const [filtersOpen,setFiltersOpen] = useState(false);
-  function resetFilters(status) {
+  const canReset=!!(filters.length || projects.length || query || tagFilters.length || tagMatch!=='all');
+  function resetFilters(status,{keepDetail=false}={}) {
     setFilters(status==='open' ? ['todo','in_progress','waiting'] :
       taskStatuses[status] || status==='quick' || status==='urgent' ? [status] : []);
     setProjects([]);
     setTagFilters([]);
     setQuery('');
-    setBoardTaskId(null);
+    if(!keepDetail)setBoardTaskId(null);
   }
   const [selected, setSelected] = useState(null);
   const [composer, setComposer] = useState(false);
@@ -186,8 +190,7 @@ export default function App() {
     matchesTags(t.labels,projects,'any') &&
     matchesTags(t.labels,tagFilters,tagMatch));
   const {items,counts}=filterBoard(candidates,filters);
-  const displayOrder=calendar?'due':sortOrder;
-  const visibleTasks=displayOrder==='priority'?items:sortTasks(items,data.mails,displayOrder);
+  const visibleTasks=calendar || sortOrder==='priority'?items:sortTasks(items,data.mails,sortOrder);
   const extraCount=detailCount(filters);
   const activeTask = scoped.find(t=>t.id===boardTaskId);
   function openComments(id) {
@@ -262,7 +265,7 @@ export default function App() {
           source:data.boards.find(b=>b.id===detailTask.archived_board_id)});}}/>
       <TaskLinks task={detailTask} data={data} labels={labels} busy={busy}
         select={selectMail} showAssistant={showAssistant} startReply={startReply}/>
-      <Comments headingRef={commentsHeading} task={detailTask} act={act} busy={busy}/>
+      <Comments author={author} setAuthor={setAuthor} revision={data.cursor} headingRef={commentsHeading} task={detailTask} act={act} busy={busy}/>
       <details className="workspace-section"><summary>진행 메모 · 변경 기록</summary><TaskActivity task={detailTask} sourceTasks={data.tasks} act={act} busy={busy}/></details>
     </div>;
   };
@@ -279,7 +282,7 @@ export default function App() {
           resetFilters(status);
           setFiltersOpen(status!=='urgent');
         }}/>
-      <div className="profile"><span className="avatar dark">나</span><div><strong>나의 워크스페이스</strong><small><i/> 로컬 모드</small></div></div>
+      <div className="profile"><span className="avatar dark">{author[0]}</span><div><strong>{author}</strong><small><i/> 로컬 모드</small></div></div>
     </aside>
     <main>
       <header className="topbar"><div className="breadcrumb">Workspace <ChevronRight size={14}/> <strong>{nav.find(n => n[0] === page)?.[1]}</strong></div><div className="top-actions"><span className="mode-label"><i/> Mock Agent 연결</span><button className="icon-button notification-button" aria-label="알림 열기" aria-describedby="notice-total" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={20}/><CountBadge count={data.unread} label="읽지 않은 알림"/><span id="notice-total" className="notice-sr" aria-live="polite">읽지 않은 알림 {data.unread}건</span></button>{page==='tasks' && currentBoard && <button className="primary" onClick={()=>openBoardForm(false)}><Plus size={16}/>새 보드 생성</button>}</div></header>
@@ -300,9 +303,11 @@ export default function App() {
             <button className="filter-pill" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}>
               필터{extraCount>0 ? ` · ${extraCount}` : ''} {filtersOpen?'▴':'▾'}
             </button>
+            <button className="reset-filters" disabled={!canReset}
+              onClick={()=>{resetFilters(null,{keepDetail:true});setTagMatch('all');}}>
+              <RotateCcw size={14} aria-hidden="true"/>필터 초기화
+            </button>
             {!calendar && <TaskSort value={sortOrder} onChange={setSortOrder}/>}
-            {!!(filters.length||projects.length||query||tagFilters.length) &&
-              <button className="quiet" onClick={()=>resetFilters()}>필터 초기화</button>}
             <button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button>
           </div>
           <BoardFilters expanded={filtersOpen} values={filters} change={setFilters} counts={counts}/>
@@ -317,7 +322,7 @@ export default function App() {
           </p>}
           {archive.error && <p role="alert">이전 보드를 불러오지 못했습니다. {archive.error} <button className="quiet" onClick={archive.retry}>다시 시도</button></p>}
           {loading || archive.loading ? <p>업무를 불러오는 중…</p> : calendar?
-            <TaskCalendar key={currentBoard?.id} month={month} setMonth={setMonth} tasks={visibleTasks}
+            <TaskCalendar field={calendarField} setField={setCalendarField} key={currentBoard?.id} month={month} setMonth={setMonth} tasks={visibleTasks}
               activeId={boardTaskId} onOpen={openCard} onAdd={date=>addCard('todo',date)}/> :
             <TaskBoard key={currentBoard?.id} tasks={visibleTasks} searching={!!(term||filters.length||projects.length||tagFilters.length)}
             filterKey={JSON.stringify([term,filters,projects,tagFilters,tagMatch,sortOrder])}
@@ -390,7 +395,7 @@ export default function App() {
         let created;
         if(await act(async()=>{created=await api('/tasks',{method:'POST',body});},'업무를 등록했습니다.')){
           includeCurrent();
-          if(calendar && created.due_at)setMonth(new Date(created.due_at));
+          if(calendar && created[calendarField])setMonth(new Date(created[calendarField]));
           resetFilters();setNewCard(null);setBoardTaskId(created.id);
         }
       }}/>

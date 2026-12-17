@@ -35,3 +35,29 @@ test('local midnight, extra tasks, undated cards, and adding on a date',async()=
   await user.click(screen.getByText('이 날짜에 업무 추가'));
   expect(onAdd).toHaveBeenCalledWith(month);
 });
+
+test('calendar switches date field and orders events by that field, including missing starts',async()=>{
+  const month=new Date(2026,5,1);
+  const at=(day,hour)=>new Date(2026,5,day,hour).toISOString();
+  const tasks=[
+    {id:'1',content:'가',status:'todo',created_at:at(1,13),due_at:at(2,9)},
+    {id:'2',content:'나',status:'in_progress',created_at:at(1,10),started_at:at(3,11),due_at:at(4,15)}
+  ];
+  function Calendar(){
+    const [field,setField]=React.useState('due_at');
+    return <TaskCalendar {...{month,tasks,field,setField}}/>;
+  }
+  const user=userEvent.setup();
+  render(<Calendar/>);
+  expect(screen.getByLabelText(/2일.*마감 1건/)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'생성'}));
+  await user.click(screen.getByLabelText(/1일.*생성 2건/));
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getAllByRole('time').map(el=>el.textContent)).toEqual(['10:00','13:00']);
+  expect(dialog.queryByText('이 날짜에 업무 추가')).toBeNull();
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button',{name:'시작'}));
+  expect(screen.getByLabelText(/3일.*시작 1건/)).toBeTruthy();
+  await user.click(screen.getByText('시작 기록 없음 1건'));
+  expect(within(screen.getByRole('dialog')).getByText('가')).toBeTruthy();
+});

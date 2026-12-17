@@ -1,28 +1,47 @@
 import React,{useId,useState} from 'react';
-import {api} from './api';
 import {Search,Plus,X,Folder,Hash} from 'lucide-react';
 
-function Suggestion({suggestion,act,busy}) {
+function Suggestion({suggestion,review,busy}) {
   const [name,setName]=useState(suggestion.name);
-  return <div className="classification-suggestion"><span className="badge amber">{kinds[suggestion.kind]} 제안</span><input aria-label={`${suggestion.name} 제안 이름`} maxLength={80} value={name} onChange={e=>setName(e.target.value)}/><p className="hint">{suggestion.reason}</p><div><button className="secondary" disabled={busy||!name.trim()} onClick={()=>act(()=>api(`/classification-suggestions/${suggestion.id}/review`,{method:'POST',body:{action:'approve',name}}),'분류를 확인하고 적용했습니다.')}>확인하고 적용</button><button className="quiet" disabled={busy} onClick={()=>act(()=>api(`/classification-suggestions/${suggestion.id}/review`,{method:'POST',body:{action:'reject'}}),'제안을 제외했습니다.')}>제외</button></div></div>;
+  return <div className="classification-suggestion">
+    <span className="badge amber">{kinds[suggestion.kind]} 제안</span>
+    <input aria-label={suggestion.name+' 제안 이름'} maxLength={80} value={name}
+      onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}/>
+    <p className="hint">{suggestion.reason}</p>
+    <div>
+      <button type="button" className="secondary" disabled={busy||!clean(name)} onClick={()=>review(suggestion,clean(name))}>확인하고 적용</button>
+      <button type="button" className="quiet" disabled={busy} onClick={()=>review(suggestion)}>제외</button>
+    </div>
+  </div>;
+}
+
+export function Suggestions({pending,review,busy}){
+  return pending.length>0 && <details><summary>추천 분류 · {pending.length}</summary>
+    {pending.map(s=><Suggestion key={s.id} suggestion={s} review={review} busy={busy}/>)}
+  </details>;
 }
 
 export const kinds={project:'프로젝트',tag:'업무 유형'};
 export const clean=value=>value.normalize('NFKC').replace(/\s+/g,' ').replace(/^[ #]+|[ #]+$/g,'');
 
-export default function Classifications({task,catalog,act,busy}) {
-  const pending=catalog.suggestions.filter(s=>s.task_id===task.id);
-  return <>
-    <LabelPicker labels={catalog.labels} selected={task.labels} busy={busy}
-      addLabel={({name,kind})=>act(()=>api('/tasks/'+task.id+'/classifications',{method:'POST',body:{kind,name}}),'분류를 추가했습니다.')}
-      removeLabel={l=>act(()=>api('/tasks/'+task.id+'/classifications/'+l.id,{method:'DELETE'}),'업무에서 분류를 해제했습니다.')}/>
-    {pending.length>0 && <details><summary>추천 분류 · {pending.length}</summary>
-      {pending.map(s=><Suggestion key={s.id} suggestion={s} act={act} busy={busy}/>)}
-    </details>}
-  </>;
+export default function Classifications({task}) {
+  return <section className="label-summary">
+    {Object.entries(kinds).map(([kind,title])=>{
+      const labels=(task.labels||[]).filter(l=>l.kind===kind);
+      return <div key={kind}>
+        <h3>{title}</h3>
+        <div className="classification-chips">
+          {labels.length?labels.map(l=><span className={'classification-chip '+kind} key={l.id}>
+            {kind==='project'?<Folder size={13}/>:<Hash size={13}/>}{l.name}
+          </span>):<span className="hint">미지정</span>}
+        </div>
+      </div>;
+    })}
+    {task.suggestionCount>0 && <small className="hint">수정에서 추천 분류 {task.suggestionCount}건을 확인할 수 있습니다.</small>}
+  </section>;
 }
 
-const labelKey=l=>l.kind+':'+clean(l.name).toLowerCase();
+export const labelKey=l=>l.kind+':'+clean(l.name).toLowerCase();
 
 export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
   const [query,setQuery]=useState('');

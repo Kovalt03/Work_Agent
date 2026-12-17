@@ -94,12 +94,29 @@ class NewCard(CardFields):
         return Mail.aware(value) if value else None
 
 
-class CardComment(Strict):
-    author: str = Field(min_length=1,max_length=40)
-    content: str = Field(min_length=1,max_length=3000)
+class CommentText(Strict):
+    content: str = Field(min_length=1, max_length=3000)
+
+    @field_validator('content')
+    @classmethod
+    def trimmed(cls, value):
+        if not value.strip():
+            raise ValueError('댓글을 입력하세요.')
+        return value.strip()
+
+
+class CardComment(CommentText):
+    author: str = Field(default='나', min_length=1, max_length=40)
+
+
+class LabelChanges(Strict):
+    add: list[ClassificationAssignment] = Field(default_factory=list, max_length=100)
+    remove: list[str] = Field(default_factory=list)
+    reviews: dict[str, Literal['approve','reject']] = Field(default_factory=dict)
 
 
 class TaskPatch(CardFields):
+    label_changes: LabelChanges | None = None
     target_board_id: int | None = Field(default=None, gt=0)
     expected_version: int
     content: str | None = Field(default=None, min_length=1, max_length=10000)

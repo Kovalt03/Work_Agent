@@ -1,6 +1,6 @@
 # React frontend
 
-React + Vite 기반의 한국어 업무 보드다. 개발 서버는 `/api`를 Backend 8000 포트로 프록시한다.
+React + Vite 기반의 O'Navi 업무 보드다. [사용 가이드](../docs/11-user-guide.md)에서 칸반·캘린더, 필터 초기화, 백로그 통계와 답장 처리 순서를 확인할 수 있다. 개발 서버는 `/api`를 Backend 8000 포트로 프록시한다.
 
 ```sh
 npm ci --prefix front

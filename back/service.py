@@ -185,6 +185,12 @@ def apply_task_change(db, task_id, patch):
     check_version(task['version'], patch.expected_version)
     if task_locked(db, task_id):
         fail(409, 'TASK_LOCKED', '발송 처리 중인 업무는 수정할 수 없습니다.')
+    changes.pop('label_changes', None)
+    if patch.label_changes:
+        from .classification import apply_changes
+        apply_changes(db, task_id, patch.label_changes)
+        if set(changes) == {'expected_version'}:
+            return task_data(task)
     target = changes.pop('target_board_id', None)
     if task['archived_board_id'] and patch.status and patch.status != 'done':
         if not db.execute('SELECT 1 FROM boards WHERE id=? AND closed_at IS NULL', (target,)).fetchone():

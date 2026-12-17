@@ -591,3 +591,30 @@ nav .count-badge{margin-left:auto}
 .card-order .card-created{margin-left:4px}
 .card-order .order-steps{margin-left:auto}
 @media(max-width:600px){.filter-drawer .deadline-hint{padding-left:0}}
+
+.kanban-tools .reset-filters {
+  display:inline-flex;align-items:center;gap:5px;min-height:var(--control-height);
+  padding:6px 10px;border:1px solid #bad8f1;border-radius:var(--control-radius);
+  color:#005d9f;background:#f1f8ff;font-size:12px;font-weight:600;white-space:nowrap;
+}
+.kanban-tools .reset-filters:enabled:hover{background:#e1f1ff;border-color:var(--cj)}
+.kanban-tools .reset-filters:disabled{background:#f7f9fc;color:#697d92;border-color:var(--line);opacity:1;cursor:default}
+
+.label-summary{display:grid;gap:10px;margin:16px 0}
+.label-summary>div{display:grid;grid-template-columns:70px minmax(0,1fr);align-items:baseline;gap:8px}
+.card-facts .label-summary h3{margin:0;color:#55677c;font-size:13px;font-weight:500}
+.label-summary .classification-chips{margin:0;display:flex;flex-wrap:wrap;gap:5px}
+.label-summary .classification-chip{overflow-wrap:anywhere;max-width:100%;white-space:normal;gap:4px}
+.label-summary svg,.comment-head svg{flex:none}
+.comment-head,.comment-tools{display:flex;align-items:center;gap:6px}
+.comment-head{justify-content:space-between;margin-bottom:12px}
+.conversation .comment-head h3{margin:0}
+.comment-tools{justify-content:flex-end;margin-top:3px}
+.comment-head .quiet,.comment-tools .quiet{display:inline-flex;align-items:center;gap:5px;color:#506782;font-size:12px;padding:6px}
+.comment-head .quiet{max-width:58%;border:1px solid var(--line);border-radius:8px}
+.comment-head .quiet span,.profile strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile>div{min-width:0}
+.comment-tools .quiet:last-child:hover{color:#be293c;background:#fff1f2}
+.conversation form.comment-edit{grid-template-columns:minmax(0,1fr);margin-top:8px}
+.conversation textarea{width:100%;line-height:1.6}
+.comment-preview{margin:16px 0;padding:12px;background:#f5f8fc;border-radius:9px;max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

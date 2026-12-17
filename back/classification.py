@@ -73,6 +73,19 @@ def assign(db, task_id, kind, value):
     return label
 
 
+def apply_changes(db, task_id, changes):
+    # Removing an assignment must leave the shared label available.
+    for sid, action in changes.reviews.items():
+        state = 'approved' if action == 'approve' else 'rejected'
+        if not db.execute('''UPDATE classification_suggestions SET state=?
+                WHERE id=? AND task_id=? AND state='pending' ''', (state, sid, task_id)).rowcount:
+            service.fail(409, 'ALREADY_REVIEWED', '이미 처리한 제안입니다. 다시 확인해 주세요.')
+    db.executemany('DELETE FROM task_classifications WHERE task_id=? AND label_id=?',
+                   ((task_id, lid) for lid in changes.remove))
+    for label in changes.add:
+        assign(db, task_id, label.kind, label.name)
+
+
 def review(sid, request):
     with connection(True) as db:
         suggestion=service.row(db,'classification_suggestions',sid)

@@ -5,6 +5,11 @@ import {taskStatuses} from './TaskProgress';
 import {dateValue} from './Boards';
 import './calendar.css';
 
+const dates={
+  due_at:{label:'마감',missing:'마감 미정'},
+  created_at:{label:'생성',missing:'생성 기록 없음'},
+  started_at:{label:'시작',missing:'시작 기록 없음'},
+};
 const weekdays=['월','화','수','목','금','토','일'];
 const clock=new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const dayTitle=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'});
@@ -28,13 +33,13 @@ function tone(task){
   return task.flags?.overdue?'overdue':task.status;
 }
 
-function Agenda({date,items,close,onOpen,onAdd}){
+function Agenda({date,items,close,onOpen,onAdd,field}){
   const [limit,setLimit]=useState(30);
-  const title=date?dayTitle.format(date):'마감 미정';
+  const title=date?dayTitle.format(date):dates[field].missing;
   return <Modal title={title} onClose={close} className="agenda-modal">
     <div className="agenda-heading">
-      <strong>{date?'마감 업무':'업무'} {items.length}건</strong>
-      {date && <button className="secondary" onClick={()=>{close();onAdd(date);}}>
+      <strong>{date?dates[field].label+' 업무':'업무'} {items.length}건</strong>
+      {date && field==='due_at' && <button className="secondary" onClick={()=>{close();onAdd(date);}}>
         <Plus size={15}/>이 날짜에 업무 추가</button>}
     </div>
     {!items.length && <p className="hint">현재 조건에 맞는 업무가 없습니다.</p>}
@@ -42,25 +47,29 @@ function Agenda({date,items,close,onOpen,onAdd}){
       onClick={()=>{close();onOpen(t.id);}}>
       <span className={'priority '+t.priority}>{t.priority}</span>
       <span>{t.content}<small>{t.boardName && t.boardName+' · '}{taskStatuses[t.status]}{t.flags?.overdue?' · 기한 초과':''}</small></span>
-      {date && <time dateTime={t.due_at}>{clock.format(new Date(t.due_at))}</time>}
+      {date && <time dateTime={t[field]}>{clock.format(new Date(t[field]))}</time>}
       <ChevronRight size={16}/>
     </button>)}
     {items.length>limit && <button className="quiet" onClick={()=>setLimit(limit+30)}>더 보기 · {limit} / {items.length}</button>}
   </Modal>;
 }
 
-export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId}){
+export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId,field='due_at',setField}){
   const [agenda,setAgenda]=useState(null);
   const today=new Date(),todayKey=dateValue(today);
   const year=month.getFullYear(),index=month.getMonth();
+  const {label,missing}=dates[field];
   const byDay=new Map();
   let count=0;
   for(const task of tasks){
-    const due=task.due_at?new Date(task.due_at):null;
-    const key=due?dateValue(due):'undated';
-    if(due && due.getFullYear()===year && due.getMonth()===index)count++;
+    const stamp=task[field]?new Date(task[field]):null;
+    const key=stamp?dateValue(stamp):'undated';
+    if(stamp && stamp.getFullYear()===year && stamp.getMonth()===index)count++;
     if(!byDay.has(key))byDay.set(key,[]);
     byDay.get(key).push(task);
+  }
+  for(const items of byDay.values()){
+    if(items.length>1 && items[0][field])items.sort((a,b)=>Date.parse(a[field])-Date.parse(b[field]));
   }
   const undated=byDay.get('undated')||[];
   return <section className="task-calendar" aria-label="월간 업무 캘린더">
@@ -71,9 +80,13 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
         <button className="icon-button" aria-label="다음 달" onClick={()=>setMonth(new Date(year,index+1,1))}><ChevronRight size={18}/></button>
         <button className="secondary" onClick={()=>setMonth(today)}>오늘</button>
       </div>
-      <span className="month-count">이달 마감 <b>{count}건</b></span>
+      <div className="calendar-basis" role="group" aria-label="날짜 기준">
+        {Object.entries(dates).map(([key,option])=><button key={key} aria-pressed={key===field}
+          onClick={()=>setField(key)}>{option.label}</button>)}
+      </div>
+      <span className="month-count">이달 {label} <b>{count}건</b></span>
       <button className="undated" disabled={!undated.length} onClick={()=>setAgenda('undated')}>
-        <CalendarOff size={14}/>마감 미정 {undated.length}건</button>
+        <CalendarOff size={14}/>{missing} {undated.length}건</button>
     </div>
     <div className="calendar-grid">
       {weekdays.map(name=><span key={name} className="weekday">{name}</span>)}
@@ -81,17 +94,17 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
         const key=dateValue(date),items=byDay.get(key)||[];
         const title=dayTitle.format(date);
         return <div className="month-day" key={key} data-outside={date.getMonth()!==index} data-today={key===todayKey}>
-          <button className="day-open" aria-label={title+' 마감 '+items.length+'건'} aria-current={key===todayKey?'date':undefined}
+          <button className="day-open" aria-label={title+' '+label+' '+items.length+'건'} aria-current={key===todayKey?'date':undefined}
             onClick={()=>setAgenda(date)}>
             <span>{date.getDate()}</span>
             {items.length>0 && <b>{items.length}</b>}
           </button>
           {items.slice(0,2).map(task=>{
-            const time=clock.format(new Date(task.due_at));
+            const time=clock.format(new Date(task[field]));
             const label=[time,task.content,task.boardName,taskStatuses[task.status],task.flags?.overdue?'기한 초과':''].filter(Boolean).join(' ');
             return <button key={task.id} data-tone={tone(task)} className="calendar-event" title={label}
               aria-label={label} aria-pressed={activeId===task.id} onClick={()=>onOpen(task.id)}>
-              <time dateTime={task.due_at}>{time}</time><span>{task.content}</span>
+              <time dateTime={task[field]}>{time}</time><span>{task.content}</span>
             </button>;
           })}
           {items.length>2 && <button className="day-more" aria-label={title+' '+(items.length-2)+'건 더보기'}
@@ -101,9 +114,9 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
     </div>
     <div className="calendar-key">
       {['todo','in_progress','waiting','done','overdue'].map(id=><span key={id} data-tone={id}>{taskStatuses[id]||'기한 초과'}</span>)}
-      <small>날짜를 누르면 그날의 업무를 확인하거나 추가할 수 있어요.</small>
+      <small>{field==='due_at'?'날짜를 누르면 그날의 업무를 확인하거나 추가할 수 있어요.':'날짜를 누르면 그날 '+label+'한 업무를 확인할 수 있어요.'}</small>
     </div>
-    {agenda && <Agenda date={agenda==='undated'?null:agenda} items={agenda==='undated'?undated:byDay.get(dateValue(agenda))||[]}
+    {agenda && <Agenda field={field} date={agenda==='undated'?null:agenda} items={agenda==='undated'?undated:byDay.get(dateValue(agenda))||[]}
       close={()=>setAgenda(null)} onOpen={onOpen} onAdd={onAdd}/>}
   </section>;
 }

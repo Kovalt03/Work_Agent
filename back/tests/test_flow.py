@@ -300,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==15
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==16
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -617,3 +617,46 @@ def test_todo_resets_start_but_keeps_prior_work(client, monkeypatch):
         db.execute('UPDATE tasks SET started_at=created_at')
     initialize()
     assert client.get('/api/tasks').json()['items'][0]['started_at'] is None
+
+
+def test_comment_edit_delete_and_card_scope(client):
+    def create():
+        return client.post('/api/tasks', json={'content': '댓글 테스트'}).json()
+    card, other = create(), create()
+    path = '/api/tasks/' + card['id'] + '/comments'
+    comment = client.post(path, json={'content': ' 처음 '}).json()
+    assert comment['author'] == '나'
+    url = path + '/' + comment['id']
+    wrong = '/api/tasks/' + other['id'] + '/comments/' + comment['id']
+    assert client.patch(wrong, json={'content': '변경'}).status_code == 404
+    assert client.delete(wrong).status_code == 404
+    assert client.patch(url, json={'content': ' '}).status_code == 422
+    assert client.patch(url, json={'author': '다른 이름', 'content': '변경'}).status_code == 422
+    feed = client.get('/api/board-feed').json()
+    saved = client.patch(url, json={'content': '변경\n확인'}).json()
+    assert saved['content'] == '변경\n확인' and saved['edited_at']
+    assert saved['author'] == comment['author'] and saved['created_at'] == comment['created_at']
+    assert client.get(path).json()['items'] == [saved]
+    delta = client.get('/api/board-feed', params={'since': feed['revision']}).json()
+    assert delta['items'][0]['comment_count'] == 1
+    assert client.delete(url).status_code == 200
+    assert client.get(path).json()['items'] == []
+    delta = client.get('/api/board-feed', params={'since': delta['revision']}).json()
+    assert delta['items'][0]['comment_count'] == 0
+    assert delta['items'][0]['version'] == card['version']
+
+
+def test_task_edit_saves_labels_and_fields_atomically(client):
+    card = client.post('/api/tasks', json={'content': '기존', 'classifications': [
+        {'kind': 'project', 'name': '이전'}]}).json()
+    path = '/api/tasks/' + card['id']
+    old = client.get('/api/classifications').json()['assignments'][0]['label_id']
+    body = {'expected_version': card['version'], 'content': '수정',
+            'label_changes': {'remove': [old], 'add': [{'kind': 'tag', 'name': '회의'}]}}
+    assert client.patch(path,json={**body,'priority':'P0'}).status_code == 422
+    assert client.get('/api/classifications').json()['assignments'][0]['label_id'] == old
+    assert client.patch(path,json=body).json()['content'] == '수정'
+    catalog = client.get('/api/classifications').json()
+    assert len(catalog['assignments']) == 1
+    assert catalog['assignments'][0]['label_id'] != old
+    assert {l['name'] for l in catalog['labels']} == {'이전','회의'}

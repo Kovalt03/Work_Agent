@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from . import config, service, push, classification, board_feed, demo
 from .db import connection, dump, enqueue, history, initialize, now, uid
-from .models import BoardPosition, NewCard, CardComment, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
+from .models import BoardPosition, NewCard, CardComment, CommentText, ReplyLinks, ReplyResolution, BoardDetails, BoardSchedule, BoardCreate, ClassificationAssignment, ClassificationReview, ClassificationBatch, Mail, TaskPatch, TaskNote, AnswerRequest, DraftPatch, Approval, Version
 from .worker import run_worker
 
 
@@ -157,8 +157,28 @@ def add_comment(tid: str, body: CardComment):
         if task['merged_into']:
             service.fail(409, 'MERGED_TASK', '대표 업무에 댓글을 작성하세요.')
         comment = dict(id=uid(),task_id=tid,author=body.author.strip(),content=body.content.strip(),created_at=now())
-        db.execute('INSERT INTO task_comments VALUES(:id,:task_id,:author,:content,:created_at)',comment)
+        db.execute('INSERT INTO task_comments(id,task_id,author,content,created_at) VALUES(:id,:task_id,:author,:content,:created_at)',comment)
         return comment
+
+
+@app.patch('/api/tasks/{tid}/comments/{cid}')
+def edit_comment(tid: str, cid: str, body: CommentText):
+    with connection(True) as db:
+        comment = db.execute('SELECT * FROM task_comments WHERE task_id=? AND id=?', (tid, cid)).fetchone()
+        if not comment:
+            service.fail(404, 'COMMENT_NOT_FOUND', '댓글을 찾을 수 없습니다.')
+        if comment['content'] != body.content:
+            db.execute('UPDATE task_comments SET content=?,edited_at=? WHERE id=?',
+                       (body.content, now(), cid))
+        return service.row(db, 'task_comments', cid)
+
+
+@app.delete('/api/tasks/{tid}/comments/{cid}')
+def delete_comment(tid: str, cid: str):
+    with connection(True) as db:
+        if not db.execute('DELETE FROM task_comments WHERE task_id=? AND id=?', (tid, cid)).rowcount:
+            service.fail(404, 'COMMENT_NOT_FOUND', '댓글을 찾을 수 없습니다.')
+        return {'removed': True}
 
 
 @app.get('/api/versions')

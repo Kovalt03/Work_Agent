@@ -214,7 +214,7 @@ test('archived task waits for confirmation and opens on active board despite pre
   boardTasks=[{...task,status:'done',archived_board_id:1}];
   const user=userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  await user.click(await screen.findByRole('button',{name:/^필터 [▴▾]/}));
   await user.click(screen.getByRole('button',{name:'완료'}));
   await user.click(screen.getByRole('button',{name:/백로그/}));
   await user.click(await screen.findByText(task.content));
@@ -274,7 +274,7 @@ test('combines status and priority selections and resets them',async()=>{
   boardTasks=[task,{...task,id:'two',content:'진행 업무',status:'in_progress',priority:'P1'}];
   const user=userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  await user.click(await screen.findByRole('button',{name:/^필터 [▴▾]/}));
   const drawer=within(screen.getByRole('region',{name:'업무 필터'}));
   for(const name of ['진행 중','할 일','P1']) await user.click(drawer.getByRole('button',{name}));
   expect(screen.queryByText(task.content)).toBeNull();
@@ -435,7 +435,7 @@ test('date picker replaces a period, keeps overdue cards, and clears from the co
     {...task,id:'none',content:'날짜 미정 업무'}];
   const user=userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByRole('button',{name:/^필터 /}));
+  await user.click(await screen.findByRole('button',{name:/^필터 [▴▾]/}));
   const drawer=within(screen.getByRole('region',{name:'업무 필터'}));
   await user.click(drawer.getByText('7일 이내'));
   expect(screen.getByText(task.content)).toBeTruthy();
@@ -519,4 +519,29 @@ test('detail displays creation, work start and completion separately from the de
     expect(row.querySelector('time').dateTime).toBe(stamps[i]);
   }
   expect(detail.getByText('마감 미정')).toBeTruthy();
+});
+
+test('filter reset is always visible and clears search, date and OR mode without changing view or sort',async()=>{
+  const user=userEvent.setup();
+  render(<App/>);
+  const reset=await screen.findByRole('button',{name:'필터 초기화'});
+  expect(reset.disabled).toBe(true);
+  const mode=screen.getByRole('switch',{name:'태그 모두 포함 (AND)'});
+  await user.click(mode);
+  expect(reset.disabled).toBe(false);
+  await user.selectOptions(screen.getByLabelText('업무 정렬'),'completed');
+  await user.type(screen.getByLabelText('검색'),'일정');
+  await user.click(screen.getByRole('button',{name:/^필터 ▾/}));
+  fireEvent.change(screen.getByLabelText('마감 기준일'),{target:{value:'2030-01-01'}});
+  await user.click(screen.getByRole('button',{name:'캘린더'}));
+  await user.click(screen.getByLabelText('다음 달'));
+  const month=screen.getByLabelText('월간 업무 캘린더').querySelector('h3').textContent;
+  await user.click(reset);
+  expect(screen.getByLabelText('검색').value).toBe('');
+  expect(screen.getByLabelText('마감 기준일').value).toBe('');
+  expect(mode.getAttribute('aria-checked')).toBe('true');
+  expect(reset.disabled).toBe(true);
+  expect(screen.getByLabelText('월간 업무 캘린더').querySelector('h3').textContent).toBe(month);
+  await user.click(screen.getByRole('button',{name:'칸반'}));
+  expect(screen.getByLabelText('업무 정렬').value).toBe('completed');
 });

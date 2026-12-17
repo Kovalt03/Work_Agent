@@ -182,6 +182,9 @@ def initialize():
             db.executemany('UPDATE tasks SET started_at=? WHERE id=? AND started_at IS NOT ?',
                            ((start, tid, start) for tid, start in starts.items()))
             db.execute('INSERT INTO schema_version VALUES(15)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=16').fetchone():
+            db.execute('ALTER TABLE task_comments ADD COLUMN edited_at TEXT')
+            db.execute('INSERT INTO schema_version VALUES(16)')
 
 
 def enqueue(db, kind, entity_id, payload):

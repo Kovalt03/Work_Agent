@@ -1,40 +1,51 @@
 // @vitest-environment jsdom
 import React from 'react';
 import {afterEach,test,vi,expect} from 'vitest';
-import {cleanup,render,screen} from '@testing-library/react';
+import {cleanup,render,screen,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import Classifications from './Classifications';
+import {CardDetail} from './CardDetail';
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 const project={id:'p',kind:'project',name:'올리브영'};
 const tag={id:'t',kind:'tag',name:'Review'};
 function setup(labels=[]){
   vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({})})));
-  render(<Classifications task={{id:'1',labels}} catalog={{labels:[tag,project],suggestions:[]}}
+  render(<CardDetail task={{id:'1',labels,version:1,content:'검토',status:'todo',priority:'P2',priority_result:{}}}
+    data={{classification:{labels:[tag,project],suggestions:[]}}}
     act={async fn=>{await fn();return true;}}/>);
   return userEvent.setup();
 }
 
-test('search both kinds, exclude assigned labels, attach via keyboard and detach via chip',async()=>{
+test('classification changes require edit mode and are only applied on save',async()=>{
   const user=setup([project]);
-  await user.click(screen.getByRole('combobox'));
-  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(screen.getByText('올리브영')).toBeTruthy();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByLabelText('프로젝트 올리브영 해제')).toBeNull();
+  await user.click(screen.getByRole('button',{name:'수정'}));
+  await user.click(screen.getByLabelText('프로젝트 또는 업무 유형 검색'));
+  expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(1);
   await user.keyboard('#rev{Enter}');
-  expect(fetch).toHaveBeenCalledWith('/api/tasks/1/classifications',expect.objectContaining({
-    method:'POST',body:JSON.stringify({kind:'tag',name:'Review'})}));
   await user.click(screen.getByRole('button',{name:'프로젝트 올리브영 해제'}));
-  expect(fetch).toHaveBeenCalledWith('/api/tasks/1/classifications/p',expect.objectContaining({method:'DELETE'}));
+  expect(fetch).not.toHaveBeenCalled();
+  await user.click(screen.getByText('저장'));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].method).toBe('PATCH');
+  expect(JSON.parse(fetch.mock.calls[0][1].body).label_changes).toEqual({
+    add:[{kind:'tag',name:'Review'}],remove:['p'],reviews:{}});
 });
 
-test('new names require explicit kind selection and Escape closes results',async()=>{
+test('new names require explicit kind selection and cancel discards label changes',async()=>{
   const user=setup();
-  await user.type(screen.getByRole('combobox'),'기획{Enter}{Escape}');
+  await user.click(screen.getByRole('button',{name:'수정'}));
+  const input=screen.getByLabelText('프로젝트 또는 업무 유형 검색');
+  await user.type(input,'기획{Enter}{Escape}');
   expect(screen.queryByRole('listbox')).toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('combobox'));
+  await user.click(input);
   await user.click(screen.getByRole('option',{name:/프로젝트 기획/}));
-  expect(fetch).toHaveBeenCalledWith('/api/tasks/1/classifications',expect.objectContaining({
-    body:JSON.stringify({kind:'project',name:'기획'})}));
+  expect(screen.getByLabelText('프로젝트 기획 해제')).toBeTruthy();
+  await user.click(screen.getByText('취소'));
+  expect(fetch).not.toHaveBeenCalled();
+  expect(screen.queryByText('기획')).toBeNull();
 });
 
 test('new card stages existing and new labels without writing before submit',async()=>{
