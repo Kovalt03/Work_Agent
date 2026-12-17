@@ -101,10 +101,11 @@ test('shortcuts fit the row, count overflow and keep hidden selections accessibl
     act(()=>resize());
     expect(screen.getAllByRole('button',{pressed:false})).toHaveLength(9);
     expect(screen.getAllByRole('button',{pressed:true})).toHaveLength(3);
-    expect(more.textContent).toBe('검색 · 관리');
+    expect(screen.queryByText(/개 더보기/)).toBeNull();
+    expect(screen.getAllByRole('button')[0].textContent).toBe('검색 · 관리');
     width=110;
     act(()=>resize());
-    expect(more.textContent).toContain('+12개 더보기');
+    expect(screen.getByText('+12개 더보기')).toBeTruthy();
   } finally {
     rect.mockRestore();
     vi.unstubAllGlobals();

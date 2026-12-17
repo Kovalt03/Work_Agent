@@ -64,18 +64,43 @@ test('new card stages existing and new labels without writing before submit',asy
     {kind:'project',name:'올리브영'},{kind:'tag',name:'회의'}]}));
 });
 
-test('board registration rejects same-kind duplicates but allows a distinct kind',async()=>{
-  const {AddLabel}=await import('./TagPicker');
+test('project search offers one-click creation only for new project names',async()=>{
+  const {TagFilter}=await import('./TagPicker');
   const user=userEvent.setup();
   const act=vi.fn(async fn=>{await fn();return true;});
-  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({})})));
-  render(<AddLabel kind="project" labels={[project,tag]} act={act}/>);
-  await user.click(screen.getByText('프로젝트 추가'));
-  const input=screen.getByLabelText('새 프로젝트 이름');
+  const onChange=vi.fn();
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({id:'new',name:'Review'})})));
+  render(<TagFilter kind="project" labels={[project]} selected={[]} act={act} onChange={onChange}/>);
+  expect(screen.queryByText('프로젝트 추가')).toBeNull();
+  await user.click(screen.getByLabelText('프로젝트 검색 및 관리'));
+  const input=screen.getByRole('searchbox');
   await user.type(input,'#올리브영 ');
-  expect(screen.getByText('프로젝트 등록').disabled).toBe(true);
+  expect(screen.queryByText(/프로젝트 추가/)).toBeNull();
   await user.clear(input);
-  await user.type(input,'Review{Enter}');
+  await user.type(input,'#Review ');
+  expect(fetch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button',{name:/‘Review’ 프로젝트 추가/}));
   expect(fetch).toHaveBeenCalledWith('/api/classifications',expect.objectContaining({
     body:JSON.stringify({kind:'project',name:'Review'})}));
+  expect(onChange).not.toHaveBeenCalled();
+  localStorage.removeItem('onavi.filters.project');
+});
+
+test('typing a hidden type offers restore and does not register a duplicate',async()=>{
+  const {TagFilter}=await import('./TagPicker');
+  const user=userEvent.setup();
+  const act=vi.fn();
+  render(<TagFilter labels={[tag]} selected={[]} act={act}/>);
+  await user.click(screen.getByLabelText('업무 유형 검색 및 관리'));
+  await user.click(screen.getByLabelText('Review 보관'));
+  const input=screen.getByRole('searchbox');
+  await user.type(input,'review');
+  expect(screen.queryByText(/업무 유형 추가/)).toBeNull();
+  await user.click(screen.getByText('보관한 ‘Review’ 복원'));
+  expect(screen.getByLabelText('Review 보관')).toBeTruthy();
+  expect(act).not.toHaveBeenCalled();
+  await user.clear(input);
+  await user.type(input,'신규 회의');
+  expect(screen.getByText('‘신규 회의’ 업무 유형 추가')).toBeTruthy();
+  localStorage.removeItem('onavi.filters.tag');
 });

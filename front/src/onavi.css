@@ -367,14 +367,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 }
 
 .navi-tags .project-toggles{grid-column:1/-1}
-.navi-tags .add-label,.add-label-form{display:flex;align-items:center;gap:5px}
-.navi-tags button.add-label,.navi-tags button.add-label:hover{padding:6px 9px;border:1px dashed #91bce0;border-radius:8px;background:#f1f8ff;color:#0062a4;font-size:12px;font-weight:600}
-.navi-tags button.add-label:hover{border-color:var(--cj);background:#e1f1ff}
-.add-label-form{flex-wrap:wrap;max-width:100%;min-width:0;padding:4px;border-radius:10px;background:#edf6ff}
-.add-label-form input{border:1px solid #c5d9eb;border-radius:7px;font-size:13px;min-width:0;width:140px;padding:7px;color:#233954}
-.navi-tags .add-label-form .primary{border:0;background:#006bb2;color:white;font-size:12px;border-radius:7px;padding:8px}
-.navi-tags .add-label-form .icon-button{padding:5px;background:transparent;border:none;color:#425d75}
-.add-label-form small{font-size:12px;color:#a13e16;padding:4px}
 .card-fields .label-editor{margin:0;min-width:0}
 .card-fields .label-editor h3{font-size:13px;color:#56697f;margin:0 0 8px;font-weight:500}
 .card-fields .label-search label{flex-direction:row;padding:0 12px}
@@ -538,12 +530,12 @@ nav .count-badge{margin-left:auto}
 .label-bar .board-tag-tools{margin-left:auto}
 .label-bar>strong small{display:block;color:var(--cj);margin-top:3px;font-size:11px}
 .label-shortcuts{position:relative;min-width:0;flex:1 1 145px;overflow:clip;overflow-clip-margin:3px}
-.label-shortcuts button{display:flex;flex:none;gap:4px;align-items:center;background:white;padding:6px 9px;border:1px solid var(--control-line);border-radius:8px;color:#334863;font-size:12px;white-space:nowrap}
+.label-manage,.label-shortcuts button{display:flex;flex:none;gap:4px;align-items:center;background:white;padding:6px 9px;border:1px solid var(--control-line);border-radius:8px;color:#334863;font-size:12px;white-space:nowrap}
 .label-shortcuts button svg{flex:none}
 .label-chip span{max-width:150px;overflow:hidden;text-overflow:ellipsis}
 .label-shortcuts button[aria-hidden=true]{position:absolute;visibility:hidden;left:0;width:max-content}
 .label-shortcuts button[aria-pressed=true]{background:var(--cj);border-color:var(--cj);color:white}
-.label-shortcuts .label-more{color:#005c9c;background:#eaf5ff;border-color:#9cc9ee;font-weight:700;font-variant-numeric:tabular-nums}
+.label-manage,.label-shortcuts .label-more{color:#005c9c;background:#eaf5ff;border-color:#9cc9ee;font-weight:700;font-variant-numeric:tabular-nums}
 .label-probe::after{content:attr(data-text)}
 @media(max-width:780px){
   .label-shortcuts{order:1;flex-basis:100%}
@@ -551,6 +543,9 @@ nav .count-badge{margin-left:auto}
   .label-bar .board-tag-tools>span{display:none}
 }
 .label-modal{width:480px}
+.label-create{display:flex;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere;padding:10px 12px;background:#eff7ff;color:#005c9c;border:1px dashed #91bce0;border-radius:9px;font-size:14px;font-weight:600}
+.label-create svg{flex:none}
+.label-create:hover,.label-manage:hover{background:#dcefff;border-color:var(--cj)}
 .label-modal .modal-body{display:flex;flex-direction:column;gap:12px;min-height:0}
 .label-modal .search,.label-modal .search input{width:100%}
 .label-modal .search input:focus{outline:none}
