@@ -110,8 +110,8 @@ def task_locked(db, task_id):
 
 def progress_times(task, status, timestamp):
     """Apply identical timestamp rules to manual and approved-reply transitions."""
-    started_at = task.get('started_at')
-    if status in ('in_progress', 'waiting') and not started_at:
+    started_at = None if status == 'todo' else task.get('started_at')
+    if status == 'in_progress' and not started_at:
         started_at = timestamp
     completed_at = task.get('completed_at') if status == 'done' else None
     if status == 'done' and task['status'] != 'done':

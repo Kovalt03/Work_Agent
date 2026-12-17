@@ -164,6 +164,24 @@ def initialize():
             from . import board_feed
             board_feed.install(db)
             db.execute('INSERT INTO schema_version VALUES(14)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=15').fetchone():
+            # Replay status transitions so waiting never starts work and
+            # returning to todo resets the start without erasing history.
+            starts = {}
+            for change in db.execute("""SELECT task_id, json_extract(before_json,'$.status') AS previous,
+                    json_extract(after_json,'$.status') AS following,
+                    COALESCE(json_extract(after_json,'$.updated_at'),created_at) AS stamp
+                    FROM task_changes
+                    WHERE json_extract(before_json,'$.status') != json_extract(after_json,'$.status')
+                    ORDER BY task_id,created_at,rowid"""):
+                tid = change['task_id']
+                if change['following'] == 'todo' or (tid not in starts and change['previous'] == 'todo'):
+                    starts[tid] = None
+                if change['following'] == 'in_progress' and tid in starts and not starts[tid]:
+                    starts[tid] = change['stamp']
+            db.executemany('UPDATE tasks SET started_at=? WHERE id=? AND started_at IS NOT ?',
+                           ((start, tid, start) for tid, start in starts.items()))
+            db.execute('INSERT INTO schema_version VALUES(15)')
 
 
 def enqueue(db, kind, entity_id, payload):

@@ -300,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==14
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==15
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -549,6 +549,7 @@ def test_progress_time_and_filtered_archive_stats(client, monkeypatch):
                          (14, 'done'), (15, 'in_progress'), (17, 'done')]:
         monkeypatch.setattr(service, 'now', lambda: stamp(hour))
         task = client.patch(path, json={'expected_version': task['version'], 'status': status}).json()
+        assert task['started_at'] == (None if hour == 9 else stamp(10))
         if hour == 15:
             info = client.get(path + '/history').json()['timing']
             assert info['progress_since'] == stamp(15) and info['work_seconds'] == 10800
@@ -556,10 +557,63 @@ def test_progress_time_and_filtered_archive_stats(client, monkeypatch):
     assert client.get(path + '/history').json()['timing'] == {
         'first_progress_at': stamp(10), 'progress_since': None,
         'work_seconds': 18000, 'elapsed_seconds': 32400}
-    client.post('/api/tasks', json={'content': '즉시 완료', 'status': 'done'})
+    client.post('/api/tasks', json={'content': '즉시 완료', 'status': 'done', 'due_at': stamp(18)})
+    for title, due, steps in [('기한 미정', None, ['done']), ('시작 초기화', stamp(18), ['todo', 'done'])]:
+        other = client.post('/api/tasks', json={'content': title, 'status': 'in_progress', 'due_at': due}).json()
+        for status in steps:
+            other = client.patch('/api/tasks/' + other['id'], json={
+                'expected_version': other['version'], 'status': status}).json()
+        assert other['status'] == 'done'
     client.post('/api/boards', json={'name': '다음', 'current_id': 1})
     stats = client.get('/api/backlog?stats=true&limit=1&board_id=1').json()['stats']
     assert stats == {'tracked': 1, 'total_seconds': 18000, 'avg_work': 18000,
-                     'avg_elapsed': 16200, 'deadlines': 1, 'on_time': 0}
+                     'avg_elapsed': 32400, 'deadlines': 1, 'on_time': 0}
     assert client.get('/api/backlog?stats=true&q=시간').json()['stats']['avg_elapsed'] == 32400
-    assert client.get('/api/backlog?stats=true&q=즉시').json()['stats']['avg_work'] is None
+    for query in ['즉시', '기한 미정', '시작 초기화']:
+        result = client.get('/api/backlog', params={'stats': True, 'q': query}).json()
+        assert len(result['items']) == 1
+        assert result['stats'] == {'tracked': 0, 'total_seconds': None, 'avg_work': None,
+                                   'avg_elapsed': None, 'deadlines': 0, 'on_time': 0}
+
+
+def test_waiting_migration_and_direct_completion(client):
+    cards = []
+    for steps in [('waiting',), ('waiting', 'in_progress'), ('done',)]:
+        card = client.post('/api/tasks', json={'content': '시각 확인'}).json()
+        for status in steps:
+            card = client.patch('/api/tasks/' + card['id'], json={
+                'expected_version': card['version'], 'status': status}).json()
+        cards.append(card)
+    with connection(True) as db:
+        db.execute('DELETE FROM schema_version WHERE version=15')
+        db.execute("UPDATE tasks SET started_at=created_at WHERE status IN ('waiting','in_progress')")
+    initialize()
+    restored = {t['id']: t for t in client.get('/api/tasks').json()['items']}
+    for card in cards:
+        saved = restored[card['id']]
+        for field in ('created_at', 'started_at', 'completed_at'):
+            assert saved[field] == card[field]
+    assert cards[2]['completed_at'] and cards[2]['started_at'] is None
+
+
+def test_todo_resets_start_but_keeps_prior_work(client, monkeypatch):
+    from back import main, service
+    def stamp(hour):
+        return f'2026-05-01T{hour:02d}:00:00Z'
+
+    monkeypatch.setattr(main, 'now', lambda: stamp(8))
+    card = client.post('/api/tasks', json={'content': '재시작', 'status': 'in_progress'}).json()
+    path = '/api/tasks/' + card['id']
+    for hour, status in [(9, 'todo'), (10, 'waiting'), (11, 'in_progress'), (12, 'done'), (13, 'todo')]:
+        monkeypatch.setattr(service, 'now', lambda: stamp(hour))
+        card = client.patch(path, json={'expected_version': card['version'], 'status': status}).json()
+        assert card['created_at'] == stamp(8)
+        assert card['started_at'] == (stamp(11) if hour in (11, 12) else None)
+        assert card['completed_at'] == (stamp(12) if hour == 12 else None)
+    info = client.get(path + '/history').json()['timing']
+    assert info['work_seconds'] == 7200 and info['progress_since'] is None
+    with connection(True) as db:
+        db.execute('DELETE FROM schema_version WHERE version=15')
+        db.execute('UPDATE tasks SET started_at=created_at')
+    initialize()
+    assert client.get('/api/tasks').json()['items'][0]['started_at'] is None

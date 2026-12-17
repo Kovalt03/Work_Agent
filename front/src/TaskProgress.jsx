@@ -108,8 +108,6 @@ export function TaskActivity({ task, act, busy, sourceTasks=[] }) {
   return <section className="task-activity">
     <h3>진행 기록</h3>
     <div className="task-dates">
-      <div><span>최초 진행 시각</span><strong>{dateLabel(timing?.first_progress_at)}</strong></div>
-      <div><span>최종 완료 시각</span><strong>{task.completed_at ? dateLabel(task.completed_at) : '미완료'}</strong></div>
       <div><span>누적 작업 시간{running?' · 진행 중':''}</span><strong>{duration(timing?.work_seconds==null?null:timing.work_seconds+liveSeconds)}</strong></div>
       <div><span>생성부터 완료까지</span><strong>{duration(timing?.elapsed_seconds)}</strong></div>
     </div>

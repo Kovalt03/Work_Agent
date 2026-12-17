@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Clock3,CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
+import {Clock3,PlayCircle,CheckCircle2,CalendarDays,Pencil,X,MessageCircle} from 'lucide-react';
 import {api} from './api';
 import {taskStatuses} from './TaskProgress';
 import Classifications,{LabelPicker} from './Classifications';
@@ -73,10 +73,16 @@ export function CardDetail({task,act,busy,locked,data,onClose,onTransfer}) {
         {task.priority_result.quick_win && <span className="badge">빠른 처리</span>}
       </div>
       <dl>
-        {task.created_at && <><dt><Clock3 size={16}/> 생성 일시</dt>
-          <dd><time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})}</time></dd></>}
-        <dt><CalendarDays size={16}/> 마감 일시</dt>
-        <dd>{task.due_at?new Date(task.due_at).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'}):'마감 미정'}</dd>
+        {[
+          ['생성',Clock3,task.created_at,'기록 없음'],
+          ['작업 시작',PlayCircle,task.started_at,task.completed_at?'시작 기록 없음':'시작 전'],
+          ['작업 완료',CheckCircle2,task.completed_at,'미완료'],
+          ['마감 일시',CalendarDays,task.due_at,'마감 미정']
+        ].map(([name,Icon,value,empty])=><React.Fragment key={name}>
+          <dt><Icon size={16}/>{name}</dt>
+          <dd>{value?<time dateTime={value}>{new Date(value).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})}</time>
+            :<span className="hint">{empty}</span>}</dd>
+        </React.Fragment>)}
       </dl>
       <h3>업무 내용</h3>
       <p>{task.description||'등록된 내용이 없습니다.'}</p>

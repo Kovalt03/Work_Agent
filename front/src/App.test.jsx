@@ -35,7 +35,7 @@ beforeEach(() => {
       const params=new URLSearchParams(path.split('?')[1]);
       const items=boardTasks.filter(t=>t.archived_board_id && (!params.has('board_id')||t.archived_board_id===Number(params.get('board_id'))) && (t.content+' '+t.description).includes(params.get('q')))
         .sort((a,b)=>(Date.parse(b.completed_at)-Date.parse(a.completed_at))*(params.get('order')==='old'?-1:1));
-      data={items,counts:{1:items.length},stats:params.has('stats')?{tracked:1,total_seconds:5400,avg_work:5400,avg_elapsed:7200,deadlines:2,on_time:1}:null};
+      data={items,counts:{1:items.length},stats:params.has('stats')?{tracked:2,total_seconds:10800,avg_work:5400,avg_elapsed:7200,deadlines:2,on_time:1}:null};
     }
     else if(path==='/demo/samples')data=[];
     else if(path.startsWith('/demo/seed?'))data={queued:30};
@@ -505,4 +505,18 @@ test('calendar combines selected boards without changing kanban scope',async()=>
   await user.click(screen.getByRole('button',{name:'칸반'}));
   expect(screen.getByText(task.content)).toBeTruthy();
   expect(screen.queryByText('지난 업무')).toBeNull();
+});
+
+test('detail displays creation, work start and completion separately from the deadline',async()=>{
+  const stamps=[8,9,11].map(hour=>new Date(new Date().setHours(hour,0,0,0)).toISOString());
+  boardTasks=[{...task,status:'done',created_at:stamps[0],started_at:stamps[1],completed_at:stamps[2]}];
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.click(await screen.findByText(task.content));
+  const detail=within(screen.getByLabelText('업무 상세 패널'));
+  for(const [i,label] of ['생성','작업 시작','작업 완료'].entries()){
+    const row=detail.getByText(label,{selector:'dt'}).nextElementSibling;
+    expect(row.querySelector('time').dateTime).toBe(stamps[i]);
+  }
+  expect(detail.getByText('마감 미정')).toBeTruthy();
 });

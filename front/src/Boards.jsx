@@ -185,7 +185,7 @@ export function Backlog({boards,enrich,revision,renderDetail}) {
             </select>
           </label>
         </div>
-        {stats && !loading && result?.stats && <ArchiveStats stats={result.stats}/>}
+        {stats && !loading && result?.stats && <ArchiveStats stats={result.stats} count={count}/>}
       </div>
       {error?<p role="alert">{error}</p>:loading?<p className="hint">완료 업무를 불러오는 중…</p>:!rows.length ? <div className="empty">
         <Archive size={34}/><h3>{empty}</h3>
