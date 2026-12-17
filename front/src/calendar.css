@@ -14,7 +14,7 @@
 .month-count b{color:#005e9e}
 .calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border-block:1px solid var(--line)}
 .weekday{text-align:center;padding:8px 0;background:#f5f8fc;font-size:12px;font-weight:600;color:#4b627d}
-.month-day{min-height:108px;background:white;padding:4px 5px;position:relative}
+.month-day{min-height:130px;background:white;padding:4px 5px;position:relative}
 .month-day[data-outside=true]{background:#f7f9fc}
 .month-day[data-outside=true] .day-open span{color:#8492a7}
 .month-day[data-today=true]{background:#f0f8ff;box-shadow:inset 0 0 0 1px #73b9ed}

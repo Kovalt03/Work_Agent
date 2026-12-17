@@ -36,6 +36,7 @@ function taskLocked(task, workflows) {
 export default function App() {
   const [newCard,setNewCard]=useState(null);
   const [calendar,setCalendar]=useState(false);
+  const [calendarOrder,setCalendarOrder]=useState('earliest');
   const [calendarField,setCalendarField]=useState('due_at');
   const [month,setMonth]=useState(()=>new Date());
   function addCard(status,date){
@@ -307,7 +308,14 @@ export default function App() {
               onClick={()=>{resetFilters(null,{keepDetail:true});setTagMatch('all');}}>
               <RotateCcw size={14} aria-hidden="true"/>필터 초기화
             </button>
-            {!calendar && <TaskSort value={sortOrder} onChange={setSortOrder}/>}
+            {calendar ? <label className="task-sort">일별 정렬
+              <select aria-label="캘린더 일별 정렬" value={calendarOrder} onChange={e=>setCalendarOrder(e.target.value)}>
+                <option value="earliest">이른 시간순</option>
+                <option value="latest">늦은 시간순</option>
+                <option value="priority">우선순위 높은 순</option>
+                <option value="open">미완료 먼저</option>
+              </select>
+            </label> : <TaskSort value={sortOrder} onChange={setSortOrder}/>}
             <button className="quiet" onClick={refresh} aria-label="새로고침"><RefreshCw size={16}/></button>
           </div>
           <BoardFilters expanded={filtersOpen} values={filters} change={setFilters} counts={counts}/>
@@ -322,7 +330,7 @@ export default function App() {
           </p>}
           {archive.error && <p role="alert">이전 보드를 불러오지 못했습니다. {archive.error} <button className="quiet" onClick={archive.retry}>다시 시도</button></p>}
           {loading || archive.loading ? <p>업무를 불러오는 중…</p> : calendar?
-            <TaskCalendar field={calendarField} setField={setCalendarField} key={currentBoard?.id} month={month} setMonth={setMonth} tasks={visibleTasks}
+            <TaskCalendar order={calendarOrder} field={calendarField} setField={setCalendarField} key={currentBoard?.id} month={month} setMonth={setMonth} tasks={visibleTasks}
               activeId={boardTaskId} onOpen={openCard} onAdd={date=>addCard('todo',date)}/> :
             <TaskBoard key={currentBoard?.id} tasks={visibleTasks} searching={!!(term||filters.length||projects.length||tagFilters.length)}
             filterKey={JSON.stringify([term,filters,projects,tagFilters,tagMatch,sortOrder])}

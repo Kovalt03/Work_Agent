@@ -21,17 +21,19 @@ test('calendar covers whole Monday weeks including leap days and adjacent years'
 test('local midnight, extra tasks, undated cards, and adding on a date',async()=>{
   const user=userEvent.setup(),onOpen=vi.fn(),onAdd=vi.fn(),setMonth=vi.fn();
   const month=new Date(2025,11,31);
-  const tasks=[1,2,3,4].map(id=>({id,content:'업무 '+id,priority:'P2',status:'todo',due_at:id===4?null:month.toISOString()}));
+  const tasks=[1,2,3,5,6,4].map(id=>({id,content:'업무 '+id,priority:'P2',status:'todo',due_at:id===4?null:month.toISOString()}));
   render(<TaskCalendar {...{tasks,month,setMonth,onOpen,onAdd}}/>);
   await user.click(screen.getByRole('button',{name:'다음 달'}));
   expect(dateValue(setMonth.mock.calls[0][0])).toBe('2026-01-01');
+  expect(screen.getByText('업무 5')).toBeTruthy();
+  expect(screen.queryByText('업무 6')).toBeNull();
   await user.click(screen.getByText('+1건 더보기'));
-  await user.click(within(screen.getByRole('dialog')).getByText('업무 3'));
-  expect(onOpen).toHaveBeenCalledWith(3);
+  await user.click(within(screen.getByRole('dialog')).getByText('업무 6'));
+  expect(onOpen).toHaveBeenCalledWith(6);
   await user.click(screen.getByText('마감 미정 1건'));
   await user.click(screen.getByText('업무 4'));
   expect(onOpen).toHaveBeenCalledWith(4);
-  await user.click(screen.getByRole('button',{name:/12월 31일.*마감 3건/}));
+  await user.click(screen.getByRole('button',{name:/12월 31일.*마감 5건/}));
   await user.click(screen.getByText('이 날짜에 업무 추가'));
   expect(onAdd).toHaveBeenCalledWith(month);
 });

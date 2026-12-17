@@ -545,3 +545,31 @@ test('filter reset is always visible and clears search, date and OR mode without
   await user.click(screen.getByRole('button',{name:'칸반'}));
   expect(screen.getByLabelText('업무 정렬').value).toBe('completed');
 });
+
+test('calendar day ordering controls the four visible tasks and the full agenda independently of kanban',async()=>{
+  const date=new Date();
+  boardTasks=[1,2,3,4,5,6].map(n=>({...task,id:'t'+n,content:'정렬 업무 '+n,
+    due_at:new Date(date.getFullYear(),date.getMonth(),12,n+8).toISOString(),
+    priority:n===6?'P0':'P2',status:n===1?'done':'todo'}));
+  const user=userEvent.setup();
+  render(<App/>);
+  await user.selectOptions(await screen.findByLabelText('업무 정렬'),'completed');
+  await user.click(screen.getByRole('button',{name:'캘린더'}));
+  const order=screen.getByLabelText('캘린더 일별 정렬');
+  const visible=()=>screen.getAllByText(/^정렬 업무 /).map(el=>el.textContent.slice(-1)).join('');
+  await screen.findByText('+2건 더보기');
+  expect(visible()).toBe('1234');
+  await user.selectOptions(order,'latest');
+  expect(visible()).toBe('6543');
+  await user.selectOptions(order,'priority');
+  expect(visible()).toBe('6123');
+  await user.selectOptions(order,'open');
+  expect(visible()).toBe('2345');
+  await user.click(screen.getByText('+2건 더보기'));
+  expect(within(screen.getByRole('dialog')).getAllByText(/^정렬 업무 /).map(el=>el.firstChild.textContent.slice(-1)).join('')).toBe('234561');
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button',{name:'칸반'}));
+  expect(screen.getByLabelText('업무 정렬').value).toBe('completed');
+  await user.click(screen.getByRole('button',{name:'캘린더'}));
+  expect(screen.getByLabelText('캘린더 일별 정렬').value).toBe('open');
+});

@@ -5,6 +5,7 @@ import {taskStatuses} from './TaskProgress';
 import {dateValue} from './Boards';
 import './calendar.css';
 
+const previewLimit=4;
 const dates={
   due_at:{label:'마감',missing:'마감 미정'},
   created_at:{label:'생성',missing:'생성 기록 없음'},
@@ -54,7 +55,7 @@ function Agenda({date,items,close,onOpen,onAdd,field}){
   </Modal>;
 }
 
-export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId,field='due_at',setField}){
+export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId,field='due_at',setField,order='earliest'}){
   const [agenda,setAgenda]=useState(null);
   const today=new Date(),todayKey=dateValue(today);
   const year=month.getFullYear(),index=month.getMonth();
@@ -68,8 +69,19 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
     if(!byDay.has(key))byDay.set(key,[]);
     byDay.get(key).push(task);
   }
-  for(const items of byDay.values()){
-    if(items.length>1 && items[0][field])items.sort((a,b)=>Date.parse(a[field])-Date.parse(b[field]));
+  // The board supplies priority and manual position order. Preserve it for ties.
+  function compare(a,b){
+    if(order==='open'){
+      const closed=t=>Number(t.status==='done'||t.status==='cancelled');
+      const status=closed(a)-closed(b);
+      if(status)return status;
+    }
+    if(!a[field] || !b[field])return 0;
+    const diff=Date.parse(a[field])-Date.parse(b[field]);
+    return order==='latest'?-diff:diff;
+  }
+  if(order!=='priority'){
+    for(const items of byDay.values())if(items.length>1)items.sort(compare);
   }
   const undated=byDay.get('undated')||[];
   return <section className="task-calendar" aria-label="월간 업무 캘린더">
@@ -99,7 +111,7 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
             <span>{date.getDate()}</span>
             {items.length>0 && <b>{items.length}</b>}
           </button>
-          {items.slice(0,2).map(task=>{
+          {items.slice(0,previewLimit).map(task=>{
             const time=clock.format(new Date(task[field]));
             const label=[time,task.content,task.boardName,taskStatuses[task.status],task.flags?.overdue?'기한 초과':''].filter(Boolean).join(' ');
             return <button key={task.id} data-tone={tone(task)} className="calendar-event" title={label}
@@ -107,8 +119,8 @@ export default function TaskCalendar({tasks,month,setMonth,onOpen,onAdd,activeId
               <time dateTime={task[field]}>{time}</time><span>{task.content}</span>
             </button>;
           })}
-          {items.length>2 && <button className="day-more" aria-label={title+' '+(items.length-2)+'건 더보기'}
-            onClick={()=>setAgenda(date)}>+{items.length-2}건 더보기</button>}
+          {items.length>previewLimit && <button className="day-more" aria-label={title+' '+(items.length-previewLimit)+'건 더보기'}
+            onClick={()=>setAgenda(date)}>+{items.length-previewLimit}건 더보기</button>}
         </div>;
       })}
     </div>
