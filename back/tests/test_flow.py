@@ -300,7 +300,7 @@ def test_v1_database_migration_preserves_existing_tasks(tmp_path,monkeypatch):
         assert task['content']=='기존 업무' and task['status']=='done'
         assert task['started_at']=='2026-12-01T01:00:00Z'
         assert task['completed_at']=='2026-12-02T00:00:00Z'
-        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==16
+        assert db.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]==17
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 
@@ -660,3 +660,89 @@ def test_task_edit_saves_labels_and_fields_atomically(client):
     assert len(catalog['assignments']) == 1
     assert catalog['assignments'][0]['label_id'] != old
     assert {l['name'] for l in catalog['labels']} == {'이전','회의'}
+
+
+def input_notices(client):
+    return [n for n in client.get('/api/notifications').json()['items']
+            if n['type'] == 'reply.input_required']
+
+
+def test_pending_questions_survive_board_moves_and_restart(client, mail):
+    ingest(client, mail)
+    drain()
+    wf = client.get('/api/reply-workflows').json()['items'][0]
+    notice, = input_notices(client)
+    card = client.get('/api/tasks').json()['items'][0]
+    changes = [{'status': s} for s in ('in_progress', 'waiting', 'todo')]
+    changes.append({'priority': 'P0', 'override_reason': '긴급'})
+    for change in changes:
+        card = client.patch('/api/tasks/' + card['id'], json={
+            'expected_version': card['version'], **change}).json()
+        drain()
+        assert input_notices(client) == [notice]
+    with TestClient(app) as restarted:
+        drain()
+        assert input_notices(restarted) == [notice]
+        assert restarted.get('/api/reply-workflows').json()['items'][0]['version'] == wf['version']
+        with connection() as db:
+            assert db.execute("SELECT COUNT(*) FROM jobs WHERE kind='plan'").fetchone()[0] == 1
+
+
+def test_question_notice_preserves_read_state_replaces_changes_and_retires_on_answer(client, mail):
+    ingest(client, mail)
+    drain()
+    initial, = input_notices(client)
+    client.patch('/api/notifications/' + str(initial['id']))
+    card = client.get('/api/tasks').json()['items'][0]
+    path = '/api/tasks/' + card['id']
+    card = client.patch(path, json={'expected_version': card['version'], 'description': '내부 메모'}).json()
+    drain()
+    same, = input_notices(client)
+    assert same['id'] == initial['id'] and same['read_at']
+    client.delete('/api/notifications/read')
+    card = client.patch(path, json={'expected_version': card['version'], 'description': '메모 추가'}).json()
+    drain()
+    assert input_notices(client) == []
+    card = client.patch(path, json={'expected_version': card['version'], 'content': '회의실 정보를 알려주세요.'}).json()
+    drain()
+    changed, = input_notices(client)
+    assert changed['id'] > initial['id'] and not changed['read_at']
+    client.patch(path, json={'expected_version':card['version'], 'content':'다른 일정을 알려주세요.'})
+    drain()
+    replacement, = input_notices(client)
+    assert replacement['id'] > changed['id'] and not replacement['read_at']
+    wf = client.get('/api/reply-workflows').json()['items'][0]
+    url = '/api/reply-workflows/' + wf['id'] + '/answers'
+    for index, q in enumerate(wf['questions']):
+        wf = client.put(url, json={'expected_version': wf['version'], 'answers': [
+            {'question_id': q['question_id'], 'value': '확인 완료'}]}).json()
+        if index == 0:
+            assert input_notices(client) == [replacement]
+    assert wf['status'] == 'generating'
+    assert input_notices(client) == []
+    drain()
+    assert input_notices(client) == []
+
+
+def test_legacy_input_notices_keep_latest_per_workflow_and_cancel(client, mail):
+    from back.db import notify
+    mid = ingest(client, mail)
+    ingest(client, {**mail, 'external_mail_id': 'same-subject'})
+    drain()
+    wf = next(w for w in client.get('/api/reply-workflows').json()['items'] if w['mail_id'] == mid)
+    wid = wf['id']
+    with connection(True) as db:
+        db.execute('DROP TRIGGER retire_reply_input')
+        db.execute('DELETE FROM schema_version WHERE version=17')
+        db.execute("UPDATE notifications SET event_key='old:'||id WHERE type='reply.input_required'")
+        notify(db, 'reply.input_required', mid, f'reply:{wid}:2:input', workflow_id=wid)
+        db.execute("UPDATE notifications SET read_at='seen' WHERE event_key=?", (f'reply:{wid}:2:input',))
+        notify(db, 'reply.input_required', mid, 'old:gone', workflow_id='gone')
+    initialize()
+    initialize()
+    notices = input_notices(client)
+    assert len(notices) == 2
+    assert next(n for n in notices if n['mail_id'] == mid)['read_at'] == 'seen'
+    assert client.post('/api/reply-workflows/'+wid+'/cancel', json={'expected_version':wf['version']}).status_code == 200
+    remaining, = input_notices(client)
+    assert remaining['mail_id'] != mid

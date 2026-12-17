@@ -203,6 +203,10 @@ def apply_task_change(db, task_id, patch):
         fail(422, 'REASON_REQUIRED', '우선순위 변경 사유가 필요합니다.')
     if all(task[k] == v for k, v in changes.items()):
         return task_data(task)
+    modified = {k for k,v in changes.items() if task[k] != v}
+    open_states = ('todo', 'in_progress', 'waiting')
+    layout_only = (modified <= {'priority', 'status'} and task['status'] in open_states
+                   and changes.get('status', task['status']) in open_states)
     before = task_data(task)
     timestamp = now()
     if 'status' in changes:
@@ -215,6 +219,9 @@ def apply_task_change(db, task_id, patch):
     mail_ids = {task['mail_id']} | {r['mail_id'] for r in db.execute('SELECT mail_id FROM tasks WHERE merged_into=?', (task_id,))}
     for wf in db.execute("SELECT * FROM workflows WHERE status NOT IN ('sent','cancelled','send_failed','merge_review')").fetchall():
         if wf['mail_id'] not in mail_ids or wf['status'] in ('queued_send','sending','send_unknown'):
+            continue
+        # Preserve pending answers; drafts still require fresh task versions.
+        if layout_only and wf['status'] == 'waiting_user':
             continue
         if db.execute("SELECT 1 FROM workflow_history WHERE workflow_id=? AND kind='manual_reply'", (wf['id'],)).fetchone():
             continue

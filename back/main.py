@@ -564,7 +564,7 @@ async def events(request: Request, after: int = 0):
         nonlocal cursor
         while not await request.is_disconnected():
             with connection() as db:
-                rows = db.execute('SELECT * FROM notifications WHERE id>? ORDER BY id LIMIT 100', (cursor,)).fetchall()
+                rows = db.execute('SELECT * FROM notifications WHERE id>? AND deleted_at IS NULL ORDER BY id LIMIT 100', (cursor,)).fetchall()
             for r in rows:
                 cursor = r['id']
                 payload = {**json.loads(r['payload']), 'notification_id': str(cursor), 'type': r['type']}

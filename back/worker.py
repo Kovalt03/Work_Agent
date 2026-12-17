@@ -124,6 +124,27 @@ def validate_reply(result, payload, kind):
             raise ValueError('Invalid draft outcome')
 
 
+def question_signature(questions):
+    # Agent IDs, ordering and explanatory text can vary across identical plans.
+    return sorted(dump({
+        'tasks': sorted(q.get('task_ids', [])), 'prompt': q['prompt'].strip(),
+        'type': q['answer_type'], 'required': q['required'],
+        'options': q.get('options') or [],
+    }) for q in questions)
+
+
+def notify_input(db, wf, questions):
+    key = f"reply:{wf['id']}:input"
+    answers = json.loads(wf['answers'])
+    previous = [q for q in json.loads(wf['questions'])
+                if not (answers.get(q['question_id'], {}).get('value') or '').strip()]
+    if question_signature(previous) != question_signature(questions):
+        # A new ID is needed for SSE and Web Push, which advance by notification ID.
+        db.execute("""UPDATE notifications SET deleted_at=COALESCE(deleted_at,?),
+                      event_key='retired:'||id WHERE event_key=?""", (now(), key))
+    notify(db, 'reply.input_required', wf['mail_id'], key, workflow_id=wf['id'])
+
+
 def apply(db, job, payload, result):
     if job['kind'] == 'analyze':
         mail = row(db, 'mails', job['entity_id'])
@@ -163,12 +184,12 @@ def apply(db, job, payload, result):
             if status == 'generating':
                 enqueue(db, 'draft', wf['id'], {'input_version': wf['version']})
             if status == 'waiting_user':
-                notify(db, 'reply.input_required', wf['mail_id'], f"reply:{wf['id']}:{wf['version']}:input", workflow_id=wf['id'])
+                notify_input(db, wf, questions)
         elif result['outcome'] == 'needs_input':
             merged = {q['question_id']: q for q in json.loads(wf['questions'])}
             merged.update({q['question_id']: q for q in result['questions']})
             db.execute("UPDATE workflows SET questions=?,status='waiting_user',version=version+1,updated_at=? WHERE id=?", (dump(list(merged.values())), now(), wf['id']))
-            notify(db, 'reply.input_required', wf['mail_id'], f"reply:{wf['id']}:{wf['version'] + 1}:input", workflow_id=wf['id'])
+            notify_input(db, wf, result['questions'])
         else:
             did = uid()
             mail = payload['mail']

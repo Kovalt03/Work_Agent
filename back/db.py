@@ -185,6 +185,26 @@ def initialize():
         if not db.execute('SELECT 1 FROM schema_version WHERE version=16').fetchone():
             db.execute('ALTER TABLE task_comments ADD COLUMN edited_at TEXT')
             db.execute('INSERT INTO schema_version VALUES(16)')
+        if not db.execute('SELECT 1 FROM schema_version WHERE version=17').fetchone():
+            # Keep the newest event (including a user's dismissal) per active
+            # question set. Older rows remain for SSE and push cursor continuity.
+            db.execute("""UPDATE notifications
+                SET event_key='reply:'||json_extract(payload,'$.workflow_id')||':input'
+                WHERE id IN (
+                    SELECT MAX(n.id) FROM notifications n
+                    JOIN workflows w ON w.id=json_extract(n.payload,'$.workflow_id')
+                    WHERE n.type='reply.input_required' AND w.status IN ('waiting_user','planning')
+                    GROUP BY w.id
+                )""")
+            db.execute("""UPDATE notifications SET deleted_at=?
+                WHERE type='reply.input_required' AND deleted_at IS NULL
+                AND event_key IS NOT ('reply:'||json_extract(payload,'$.workflow_id')||':input')""", (now(),))
+            db.execute("""CREATE TRIGGER retire_reply_input AFTER UPDATE OF status ON workflows
+                WHEN OLD.status IN ('waiting_user','planning')
+                 AND NEW.status NOT IN ('waiting_user','planning')
+                BEGIN UPDATE notifications SET deleted_at=COALESCE(deleted_at,CURRENT_TIMESTAMP),
+                    event_key='retired:'||id WHERE event_key='reply:'||NEW.id||':input'; END""")
+            db.execute('INSERT INTO schema_version VALUES(17)')
 
 
 def enqueue(db, kind, entity_id, payload):
