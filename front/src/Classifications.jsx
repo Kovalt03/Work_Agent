@@ -24,26 +24,42 @@ export function Suggestions({pending,review,busy}){
 export const kinds={project:'프로젝트',tag:'업무 유형'};
 export const clean=value=>value.normalize('NFKC').replace(/\s+/g,' ').replace(/^[ #]+|[ #]+$/g,'');
 
-export default function Classifications({task}) {
+export default function Classifications({task,catalog,busy,locked,save}) {
+  const [editing,edit]=useState(null);
+  const pending=catalog.suggestions.filter(s=>s.task_id===task.id);
+  function review(suggestion,name){
+    const add=name?[{kind:suggestion.kind,name}]:[];
+    return save({label_changes:{add,reviews:{[suggestion.id]:name?'approve':'reject'}}});
+  }
   return <section className="label-summary">
     {Object.entries(kinds).map(([kind,title])=>{
       const labels=(task.labels||[]).filter(l=>l.kind===kind);
+      if(editing===kind)return <section key={kind} className="inline-labels card-fields">
+        <button className="quiet" type="button" onClick={()=>edit(null)}>{title} 닫기</button>
+        <LabelPicker only={kind} labels={catalog.labels.filter(l=>l.kind===kind)}
+          selected={labels} busy={busy} close={()=>edit(null)}
+          addLabel={({name})=>save({label_changes:{add:[{kind,name}]}})}
+          removeLabel={l=>save({label_changes:{remove:[l.id]}})}/>
+      </section>;
       return <div key={kind}>
         <h3>{title}</h3>
-        <div className="classification-chips">
-          {labels.length?labels.map(l=><span className={'classification-chip '+kind} key={l.id}>
+        <button type="button" className="inline-value classification-chips" aria-label={title+' 변경'}
+          disabled={locked} onClick={()=>edit(kind)}>
+          {labels.map(l=><span className={'classification-chip '+kind} key={l.id}>
             {kind==='project'?<Folder size={13}/>:<Hash size={13}/>}{l.name}
-          </span>):<span className="hint">미지정</span>}
-        </div>
+          </span>)}
+          <Plus size={14}/>{!labels.length && <span className="hint">{title} 추가</span>}
+        </button>
       </div>;
     })}
-    {task.suggestionCount>0 && <small className="hint">수정에서 추천 분류 {task.suggestionCount}건을 확인할 수 있습니다.</small>}
+    <Suggestions pending={pending} review={review} busy={busy}/>
   </section>;
 }
 
 export const labelKey=l=>l.kind+':'+clean(l.name).toLowerCase();
 
-export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
+export function LabelPicker({labels,selected,busy,addLabel,removeLabel,only,close}) {
+  const searchLabel=only?kinds[only]+' 검색':'프로젝트 또는 업무 유형 검색';
   const [query,setQuery]=useState('');
   const [open,setOpen]=useState(false);
   const [index,setIndex]=useState(-1);
@@ -54,7 +70,7 @@ export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
   const matches=labels.filter(l=>l.name.toLowerCase().includes(key));
   const options=matches.filter(l=>!assigned.has(labelKey(l)))
     .sort((a,b)=>Number(b.name.toLowerCase().startsWith(key))-Number(a.name.toLowerCase().startsWith(key)));
-  if(term) for(const kind of Object.keys(kinds)) {
+  if(term) for(const kind of (only?[only]:Object.keys(kinds))) {
     if(!assigned.has(labelKey({kind,name:term})) && !matches.some(l=>l.kind===kind && l.name.toLowerCase()===key))
       options.push({kind,name:term});
   }
@@ -62,12 +78,12 @@ export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
   async function add(label) {
     if(busy)return;
     if(await addLabel(label)) {
-      setQuery('');setIndex(-1);setOpen(false);
+      setQuery('');setIndex(-1);setOpen(Boolean(only));
     }
   }
   function navigate(e) {
     if(e.nativeEvent.isComposing || e.keyCode===229)return;
-    if(e.key==='Escape' && open){e.stopPropagation();setOpen(false);return;}
+    if(e.key==='Escape' && (open||close)){e.stopPropagation();setOpen(false);close?.();return;}
     if(e.key==='Enter'){
       e.preventDefault();
       if(!open)setOpen(true);
@@ -81,7 +97,7 @@ export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
     }
   }
   return <section className="label-editor">
-    <h3>프로젝트 · 업무 유형</h3>
+    <h3>{only?kinds[only]:'프로젝트 · 업무 유형'}</h3>
     {selected.length>0 && <div className="classification-chips">
       {selected.map(l=><button type="button" key={labelKey(l)} className={'classification-chip '+l.kind} disabled={busy}
         aria-label={kinds[l.kind]+' '+l.name+' 해제'}
@@ -91,7 +107,7 @@ export function LabelPicker({labels,selected,busy,addLabel,removeLabel}) {
     </div>}
     <div className="label-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false);}}>
       <label><Search size={16}/><input role="combobox" autoComplete="off" maxLength={80}
-        aria-label="프로젝트 또는 업무 유형 검색" placeholder="프로젝트 또는 업무 유형 검색" value={query}
+        autoFocus={Boolean(only)} aria-label={searchLabel} placeholder={searchLabel} value={query}
         aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={open && active>=0?listId+'-'+active:undefined}
         readOnly={busy} onFocus={()=>setOpen(true)} onClick={()=>setOpen(true)} onKeyDown={navigate}

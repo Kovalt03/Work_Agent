@@ -85,7 +85,7 @@ sequenceDiagram
 - **시각** — `created_at`은 최초 생성, `started_at`은 최근 할 일 복귀 이후 첫 진행, `completed_at`은 현재 완료 시각입니다. `due_at`은 별도 마감입니다. [상태 전환](../back/service.py)의 `progress_times`와 [직접 등록](../back/main.py)을 함께 확인합니다.
 - **시간 계산** — [work_time.py](../back/work_time.py)는 상태가 바뀐 이력만 시간순으로 읽습니다. 진행 중으로 생성된 카드도 포함합니다. 끝나지 않은 구간은 [상세 화면](../front/src/TaskProgress.jsx)이 현재 시각까지 더합니다. 할 일 복귀로 현재 시작 시각을 비워도 이전 진행 구간은 남습니다.
 - **통계** — [서버 집계](../back/work_time.py)는 보드와 검색 조건을 적용한 전체 결과에서 P0~P3별 건수(priorities)를 셉니다. 시작·완료·마감과 진행 이력이 확인되는 업무만 시간과 기한 지표에 포함합니다. [화면](../front/src/WorkTime.jsx)은 전체 완료 건수에서 tracked를 빼 제외 건수를 표시합니다. missing은 사유별 건수라 중복될 수 있습니다. 대상이 없으면 시간과 준수율만 숨깁니다.
-- **분류** — [분류 서비스](../back/classification.py)가 프로젝트와 업무 유형의 목록, 연결, 추천을 관리합니다. 업무 수정 시 label_changes에 추가·해제와 추천 처리 내역을 담아 본문과 같은 트랜잭션에서 반영합니다. [분류 선택](../front/src/TagPicker.jsx)의 즐겨찾기·최근 사용·보관은 브라우저별 설정입니다. [카드 표시](../front/src/boardData.js)는 프로젝트를 먼저 배치합니다. 현재 보관 설정은 서버의 연결과 추천에 영향을 주지 않습니다. [공통 보관 기획](13-classification-archive.md)은 미구현입니다.
+- **분류** — [분류 서비스](../back/classification.py)가 프로젝트와 업무 유형의 목록, 연결, 추천을 관리합니다. [업무 상세](../front/src/CardDetail.jsx)는 변경한 항목만 전송합니다. 분류 선택·해제와 추천 검토는 label_changes로 각각 즉시 저장합니다. [분류 선택](../front/src/TagPicker.jsx)의 즐겨찾기·최근 사용·보관은 브라우저별 설정입니다. [카드 표시](../front/src/boardData.js)는 프로젝트를 먼저 배치합니다. 현재 보관 설정은 서버의 연결과 추천에 영향을 주지 않습니다. [공통 보관 기획](13-classification-archive.md)은 미구현입니다.
 
 ### 우선순위와 순번
 
@@ -149,7 +149,7 @@ npm.cmd run dev --prefix front
 | 분류와 알림 | [test_classification.py](../back/tests/test_classification.py) · [test_notifications.py](../back/tests/test_notifications.py) |
 | 화면 간 흐름, 필터 초기화, 발송 후 처리 | [App.test.jsx](../front/src/App.test.jsx) |
 | 필터 경계, 캘린더, 진행 기록 | [BoardFilters.test.jsx](../front/src/BoardFilters.test.jsx) · [TaskCalendar.test.jsx](../front/src/TaskCalendar.test.jsx) · [TaskProgress.test.jsx](../front/src/TaskProgress.test.jsx) |
-| 분류 편집, 댓글 등록·수정·삭제 | [Classifications.test.jsx](../front/src/Classifications.test.jsx) · [Comments.test.jsx](../front/src/Comments.test.jsx) |
+| 상세 편집, 분류 편집, 댓글 등록·수정·삭제 | [CardDetail.test.jsx](../front/src/CardDetail.test.jsx) · [Classifications.test.jsx](../front/src/Classifications.test.jsx) · [Comments.test.jsx](../front/src/Comments.test.jsx) |
 | 정렬, 위치, 변경분 반영 | [TaskBoard.test.jsx](../front/src/TaskBoard.test.jsx) · [TaskSort.test.jsx](../front/src/TaskSort.test.jsx) · [boardData.test.js](../front/src/boardData.test.js) |
 
 ```sh
