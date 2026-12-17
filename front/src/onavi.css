@@ -536,13 +536,20 @@ nav .count-badge{margin-left:auto}
 .label-bar{grid-column:1/-1;width:100%;min-width:0;flex-wrap:wrap}
 .label-bar>strong{min-width:60px}
 .label-bar .board-tag-tools{margin-left:auto}
-.label-shortcuts{flex-wrap:wrap;max-width:100%;min-width:0;flex:1 1 320px;padding:3px}
-@media(max-width:780px){.label-shortcuts{max-height:110px;overflow:auto}}
-.label-shortcuts:empty{display:none}
-.label-shortcuts button,.label-more{display:flex;gap:4px;align-items:center;background:white;padding:6px 9px;border:1px solid var(--control-line);border-radius:8px;color:#334863;font-size:12px;overflow-wrap:anywhere;text-align:left}
+.label-bar>strong small{display:block;color:var(--cj);margin-top:3px;font-size:11px}
+.label-shortcuts{position:relative;min-width:0;flex:1 1 145px;overflow:clip;overflow-clip-margin:3px}
+.label-shortcuts button{display:flex;flex:none;gap:4px;align-items:center;background:white;padding:6px 9px;border:1px solid var(--control-line);border-radius:8px;color:#334863;font-size:12px;white-space:nowrap}
 .label-shortcuts button svg{flex:none}
+.label-chip span{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.label-shortcuts button[aria-hidden=true]{position:absolute;visibility:hidden;left:0;width:max-content}
 .label-shortcuts button[aria-pressed=true]{background:var(--cj);border-color:var(--cj);color:white}
-.label-more{color:#0065a5;background:#f1f8ff}
+.label-shortcuts .label-more{color:#005c9c;background:#eaf5ff;border-color:#9cc9ee;font-weight:700;font-variant-numeric:tabular-nums}
+.label-probe::after{content:attr(data-text)}
+@media(max-width:780px){
+  .label-shortcuts{order:1;flex-basis:100%}
+  .label-chip span{max-width:115px}
+  .label-bar .board-tag-tools>span{display:none}
+}
 .label-modal{width:480px}
 .label-modal .modal-body{display:flex;flex-direction:column;gap:12px;min-height:0}
 .label-modal .search,.label-modal .search input{width:100%}

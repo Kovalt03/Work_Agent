@@ -1,7 +1,7 @@
 import Modal from './Modal';
 import SearchField from './SearchField';
-import React,{useState} from 'react';
-import {Plus,X,Star,Archive,ArchiveRestore,Check,Search} from 'lucide-react';
+import React,{useLayoutEffect,useRef,useState} from 'react';
+import {Plus,X,Star,Archive,ArchiveRestore,Check,Search,MoreHorizontal} from 'lucide-react';
 import {clean,kinds} from './Classifications';
 import {api} from './api';
 export function matchesTags(labels,selected,mode='all') {
@@ -47,7 +47,68 @@ export function AddLabel({kind,labels,act,busy,initial='',onCreated}) {
   </form>;
 }
 
-const shortcutLimit=8;
+// Measure only the prefix that could fit, even for very large catalogs.
+// Each chip has at least 20px of horizontal padding and border.
+function ShortcutRow({title,items,chosen,favorites,toggle,openManager}){
+  const row=useRef(null);
+  const [width,setWidth]=useState(null);
+  const [limit,setLimit]=useState(items.length);
+  useLayoutEffect(()=>{
+    const node=row.current;
+    const resize=()=>setWidth(node.getBoundingClientRect().width);
+    resize();
+    if(typeof ResizeObserver==='undefined'){
+      window.addEventListener('resize',resize);
+      return ()=>window.removeEventListener('resize',resize);
+    }
+    const observer=new ResizeObserver(resize);
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[]);
+
+  const prefix=width===null?[]:items.slice(0,width?Math.ceil(width/20):items.length);
+  const shown=Math.min(limit,prefix.length);
+  const more=items.length-shown;
+  const hiddenSelected=Math.max(0,items.filter(l=>chosen.has(l.id)).length-shown);
+  const digits=String(items.length).length;
+  useLayoutEffect(()=>{
+    const node=row.current;
+    function measure(){
+      if(!width)return;
+      const gap=parseFloat(getComputedStyle(node).columnGap)||0;
+      const buttons=node.querySelectorAll('.label-chip');
+      const sizes=Array.from(node.querySelectorAll('.label-probe'),el=>el.getBoundingClientRect().width);
+      let used=0, fit=0;
+      for(let i=0;i<buttons.length;i++){
+        used+=buttons[i].getBoundingClientRect().width+gap;
+        if(used>width)break;
+        const left=items.length-i-1;
+        if(used+sizes[left?String(left).length:0]<=width)fit=i+1;
+      }
+      setLimit(fit);
+    }
+    measure();
+    document.fonts?.addEventListener('loadingdone',measure);
+    return ()=>document.fonts?.removeEventListener('loadingdone',measure);
+  },[width,items,chosen,favorites]);
+
+  const description=more?title+' '+more+'개 더보기, '+(hiddenSelected?'선택한 항목 '+hiddenSelected+'개 포함, ':'')+'검색 및 관리':title+' 검색 및 관리';
+  return <div ref={row} className="label-shortcuts">
+    {prefix.map(({id,name},index)=><button type="button" className="label-chip" key={id}
+      aria-hidden={index>=shown || undefined} tabIndex={index>=shown?-1:0}
+      aria-pressed={chosen.has(id)} title={name} onClick={()=>toggle(id)}>
+      {chosen.has(id)?<Check size={13}/>:favorites.has(id)?<Star size={12} fill="currentColor"/>:null}
+      <span>{name}</span>
+    </button>)}
+    <button type="button" className="label-more" aria-label={description} aria-haspopup="dialog"
+      title={description} onClick={openManager}>
+      {more?<>{hiddenSelected?<Check size={14}/>:<MoreHorizontal size={14}/>}+{more}개 더보기</>:<><Search size={14}/>검색 · 관리</>}
+    </button>
+    {/* Reserve the right width for each digit count, including the all-visible case. */}
+    {Array.from({length:digits+1},(_,i)=><button key={'size-'+i} type="button" disabled aria-hidden="true"
+      className="label-more label-probe" data-text={i?'+'+'0'.repeat(i)+'개 더보기':'검색 · 관리'}><Search size={14}/></button>)}
+  </div>;
+}
 
 function readPreferences(key) {
   try {
@@ -71,10 +132,10 @@ export function TagFilter({kind='tag',labels,selected,onChange,mode,onModeChange
   const chosen=new Set(selected), archived=new Set(prefs.hidden), favorites=new Set(prefs.favorites);
   const byId=new Map(labels.map(l=>[l.id,l]));
   const ranked=[...new Set([...prefs.favorites,...prefs.recent,...byId.keys()])].map(id=>byId.get(id)).filter(Boolean);
-  const available=ranked.filter(l=>!archived.has(l.id));
-  const quick=[...labels.filter(l=>chosen.has(l.id)),...available.filter(l=>!chosen.has(l.id)).slice(0,Math.max(0,shortcutLimit-selected.length))];
-  const results=ranked.filter(l=>archived.has(l.id)===hidden && l.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const more=available.length-quick.length;
+  const available=ranked.filter(l=>!archived.has(l.id))
+    .sort((a,b)=>Number(chosen.has(b.id))-Number(chosen.has(a.id)));
+  const results=(hidden?ranked.filter(l=>archived.has(l.id)):available)
+    .filter(l=>l.name.toLowerCase().includes(query.trim().toLowerCase()));
   function remember(id){
     update({recent:[id,...prefs.recent.filter(x=>x!==id)].slice(0,12)});
   }
@@ -87,16 +148,10 @@ export function TagFilter({kind='tag',labels,selected,onChange,mode,onModeChange
   }
   const all=mode==='all';
   return <section className="label-bar" aria-label={title+' 필터'}>
-    <strong>{title}</strong>
+    <strong>{title}{selected.length>0 && <small>{selected.length}개 선택</small>}</strong>
     {act && <AddLabel kind={kind} labels={labels} act={act} busy={busy} onCreated={remember}/>}
-    <div className="label-shortcuts">
-      {quick.map(({id,name})=><button type="button" key={id} aria-pressed={chosen.has(id)} onClick={()=>toggle(id)}>
-        {chosen.has(id)?<Check size={13}/>:favorites.has(id)?<Star size={12} fill="currentColor"/>:null}{name}
-      </button>)}
-    </div>
-    <button type="button" className="label-more" aria-label={title+' 검색 및 관리'} onClick={()=>{setQuery('');setHidden(false);setOpen(true);}}>
-      <Search size={14}/>{more>0?'+'+more+' 더보기':'검색 · 관리'}
-    </button>
+    <ShortcutRow title={title} items={available} chosen={chosen} favorites={favorites} toggle={toggle}
+      openManager={()=>{setQuery('');setHidden(false);setOpen(true);}}/>
     {!!selected.length && <button className="quiet" onClick={()=>onChange([])}>{kind==='tag'?'태그':'프로젝트'} 선택 해제</button>}
     {kind==='tag' && <div className="board-tag-tools">
       <button type="button" className="tag-mode" role="switch" aria-checked={all}
@@ -109,7 +164,7 @@ export function TagFilter({kind='tag',labels,selected,onChange,mode,onModeChange
       <SearchField label={title+' 검색'} placeholder={title+' 이름 검색'} value={query} onChange={setQuery}/>
       <div className="tabs">{[false,true].map(value=><button key={String(value)} className={value===hidden?'selected':''}
         aria-pressed={value===hidden} onClick={()=>setHidden(value)}>{value?'보관함':'전체'} · {value?labels.length-available.length:available.length}</button>)}</div>
-      <p className="hint">{hidden?'이 브라우저의 필터에서만 숨겨집니다. 업무 연결은 유지됩니다.':'즐겨찾기와 최근 사용 순입니다. 숫자는 현재 보드의 업무 수입니다.'}</p>
+      <p className="hint">{hidden?'이 브라우저의 필터에서만 숨겨집니다. 업무 연결은 유지됩니다.':'선택한 항목, 즐겨찾기, 최근 사용 순입니다. 숫자는 현재 보드의 업무 수입니다.'}</p>
       <div className="label-results">
         {results.map(({id,name})=><div key={id}>
           {!hidden && <button className="icon-button" aria-label={name+' 즐겨찾기'} aria-pressed={favorites.has(id)}

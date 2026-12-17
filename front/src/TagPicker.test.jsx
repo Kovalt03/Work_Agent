@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React,{useState} from 'react';
-import {render,screen,cleanup,within} from '@testing-library/react';
+import {render,screen,cleanup,within,act} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {test,expect,afterEach} from 'vitest';
+import {test,expect,afterEach,vi} from 'vitest';
 import TagPicker,{matchesTags, TagFilter} from './TagPicker';
 afterEach(cleanup);
 const labels=[{id:'p',name:'플젝1'},{id:'m',name:'회의'},{id:'x',name:'기타'}];
@@ -58,7 +58,7 @@ test('project shortcuts keep multiple selections and restore hidden favorites',a
   }
   const user=userEvent.setup();
   const view=render(<Projects/>);
-  expect(screen.getAllByRole('button',{pressed:false})).toHaveLength(8);
+  expect(screen.getAllByRole('button',{pressed:false})).toHaveLength(12);
   await user.click(screen.getByText('사업0'));
   await user.click(screen.getByText('사업1'));
   expect(screen.getAllByRole('button',{pressed:true})).toHaveLength(2);
@@ -74,4 +74,39 @@ test('project shortcuts keep multiple selections and restore hidden favorites',a
   await user.click(screen.getByText(/완료 ·/));
   expect(screen.getByText('사업9')).toBeTruthy();
   localStorage.removeItem('onavi.filters.project');
+});
+
+test('shortcuts fit the row, count overflow and keep hidden selections accessible',async()=>{
+  let width=220, resize;
+  const rect=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(){
+    return {width:this.classList.contains('label-shortcuts')?width:this.classList.contains('label-probe')?100:60};
+  });
+  vi.stubGlobal('ResizeObserver',class {
+    constructor(callback){resize=callback;}
+    observe(){}
+    disconnect(){}
+  });
+  try {
+    const options=Array.from({length:12},(_,i)=>({id:String(i),name:'프로젝트'+i}));
+    const user=userEvent.setup();
+    render(<TagFilter kind="project" labels={options} selected={['9','10','11']} onChange={()=>{}}/>);
+    expect(screen.getAllByRole('button',{pressed:true})).toHaveLength(2);
+    const more=screen.getByRole('button',{name:/10개 더보기, 선택한 항목 1개 포함/});
+    await user.click(more);
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+    expect(screen.getAllByRole('button',{name:/프로젝트.*건/})[0].textContent).toContain('프로젝트9');
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(more);
+    width=900;
+    act(()=>resize());
+    expect(screen.getAllByRole('button',{pressed:false})).toHaveLength(9);
+    expect(screen.getAllByRole('button',{pressed:true})).toHaveLength(3);
+    expect(more.textContent).toBe('검색 · 관리');
+    width=110;
+    act(()=>resize());
+    expect(more.textContent).toContain('+12개 더보기');
+  } finally {
+    rect.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
